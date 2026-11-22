@@ -3,6 +3,7 @@
 
 # Local rules for Claude; kept on this machine only.
 CLAUDE.md
+docs/PLAN.md
 
 # Run logs are produced per run; never commit them as "results".
 runs/*

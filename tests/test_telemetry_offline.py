@@ -13,8 +13,12 @@ class FakeNode:
     def cmd(self, command):
         if command.startswith("ip -br link show dev "):
             ifname = command.split()[-1]
-            state = "DOWN" if ifname in self.net.down_intfs else "UP"
-            return f"{ifname}@if2  {state}  aa:bb:cc:dd:ee:ff <BROADCAST>\n"
+            if ifname in self.net.down_intfs:
+                return f"{ifname}@if2  DOWN  aa:bb:cc:dd:ee:ff <BROADCAST,MULTICAST>\n"
+            # State column lags at startup (seen live): it may still say DOWN
+            # while the flags already show UP,LOWER_UP. Simulate that here.
+            col = "DOWN" if self.net.lagging else "UP"
+            return f"{ifname}@if2  {col}  aa:bb:cc:dd:ee:ff <BROADCAST,MULTICAST,UP,LOWER_UP>\n"
         if command.startswith("ip route show"):
             return self.net.routes[self.name]
         if command.startswith("ping"):
@@ -23,8 +27,9 @@ class FakeNode:
 
 
 class FakeNet:
-    def __init__(self):
+    def __init__(self, lagging=False):
         self.down_intfs = set()
+        self.lagging = lagging
         self.routes = {"r1": "10.0.2.0/24 via 10.1.12.2 dev r1-r2\n",
                        "r4": "10.0.1.0/24 via 10.1.24.2 dev r4-r2\n"}
 
@@ -41,6 +46,14 @@ def test_healthy_state():
     assert set(s["links"]) == set(LINKS)
     assert s["routes"]["r1"]["path"] == "primary" and s["routes"]["r4"]["path"] == "primary"
     assert s["end_to_end"]["loss_pct"] == 0.0
+
+
+def test_links_up_even_when_state_column_lags():
+    # Regression for the live Stage 2 failure: digest must not depend on timing.
+    lag = take_snapshot(collect_state(FakeNet(lagging=True)))
+    settled = take_snapshot(collect_state(FakeNet()))
+    assert all(v["up"] for v in lag["state"]["links"].values())
+    assert lag["digest"] == settled["digest"]
 
 
 def test_link_down_changes_state_and_digest():

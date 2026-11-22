@@ -15,9 +15,17 @@ from network.topology import HOST_A_NET, HOST_B_IP, HOST_B_NET, LINKS, PATHS, li
 
 
 def intf_up(node, ifname):
-    """True if `ip -br link` reports the interface as UP."""
+    """True if the interface is administratively up AND has carrier.
+
+    Reads the flags (<...,UP,LOWER_UP>) rather than the UP/DOWN state column:
+    the kernel updates that column with a delay, so right after the network
+    starts it can still say DOWN while traffic already flows (seen live).
+    LOWER_UP also drops when the peer end of the link is taken down.
+    """
     out = node.cmd(f"ip -br link show dev {ifname}").split()
-    return len(out) >= 2 and out[1] == "UP"
+    flags = next((t for t in out if t.startswith("<")), "<>")
+    flags = set(flags.strip("<>").split(","))
+    return "UP" in flags and "LOWER_UP" in flags
 
 
 def route_path(route_line, router):
