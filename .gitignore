@@ -1,0 +1,13 @@
+# Secrets
+.env
+
+# Run logs are produced per run; never commit them as "results".
+runs/*
+!runs/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
