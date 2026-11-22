@@ -1,6 +1,7 @@
 """The agent: telemetry in, one checked proposal out. It only proposes.
 
-propose(state, model) asks that one Gemini model; if it gives no answer, the
+propose(state, model) asks that one LLM (Gemini, Groq or Claude, see
+agent/llm.py MODEL_SLOTS); if it gives no answer, the
 rule-based stub answers. It never switches to another LLM, so a run is always
 answered by the chosen model or by the stub, and per-model statistics stay
 clean. The record says exactly who answered and how the attempt went:
@@ -14,7 +15,7 @@ scenario name, no fault label, no gate results.
 import json
 import time
 
-from agent.llm import LLMError, call_gemini, configured_models, load_env, post_json
+from agent.llm import LLMError, call_llm, load_env, post_json, resolve
 from agent.stub import ACCESS_LINKS, PATH_LINKS, stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 
@@ -114,6 +115,28 @@ def _check_tests(t):
     return errors
 
 
+def answer_schema():
+    """The answer's JSON schema, for providers that need one to return JSON
+    (Claude). It fixes the shape only; validate() still checks the rest (T2
+    against T2_paths, target_path null unless REROUTE), so a self-contradicting
+    answer is still a model error for every provider."""
+    b = {"type": "boolean"}
+    tests = {"type": "object", "additionalProperties": False,
+             "required": [*TEST_IDS, "T2_paths"],
+             "properties": {**{t: b for t in TEST_IDS},
+                            "T2_paths": {"type": "object", "additionalProperties": False,
+                                         "required": list(PATH_LINKS),
+                                         "properties": {p: b for p in PATH_LINKS}}}}
+    return {"type": "object", "additionalProperties": False, "required": sorted(FIELDS),
+            "properties": {
+                "action": {"type": "string", "enum": list(ACTIONS)},
+                "target_path": {"anyOf": [{"type": "string", "enum": list(PATH_LINKS)},
+                                          {"type": "null"}]},
+                "suspected_cause": {"type": "string"},
+                "expected_test_results": tests,
+                "reasoning": {"type": "string"}}}
+
+
 def _escalate(errors):
     return {"action": "ESCALATE", "target_path": None,
             "suspected_cause": "invalid agent output", "expected_test_results": None,
@@ -121,9 +144,10 @@ def _escalate(errors):
 
 
 def propose(state, model=None, use_llm=True, env=None, post=post_json):
-    """Ask one Gemini model; fall back to the stub only when it gives no answer.
+    """Ask one LLM; fall back to the stub only when it gives no answer.
 
-    model=None means model A from .env (configured_models). An answer that
+    model: a slot ("A", "B", "groq", "claude"), "provider:id", or a bare
+    Gemini id; None means slot A. An answer that
     fails validation is NOT handed to the stub: it is that model's answer, so
     it becomes ESCALATE and counts as a model error.
     use_llm=False means "stub agent" on purpose (no fallback involved).
@@ -134,11 +158,12 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json):
         return _record(json.dumps(stub_agent(state)), None, "stub", "rule-based stub",
                        [], False, t0)
 
-    model = model or configured_models(env)[0]
+    provider, model = resolve(model or "A", env)
     a0 = time.monotonic()
-    attempt = {"provider": "gemini", "model_requested": model}
+    attempt = {"provider": provider, "model_requested": model}
     try:
-        reply = call_gemini(policy_text(), user_text(state), model, env, post=post)
+        reply = call_llm(provider, policy_text(), user_text(state), model, env,
+                         schema=answer_schema(), post=post)
     except LLMError as e:
         attempts = [dict(attempt, ok=False, error=str(e),
                          ms=round((time.monotonic() - a0) * 1000))]
@@ -146,7 +171,7 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json):
                        attempts, True, t0)
     attempts = [dict(attempt, ok=True, model_reported=reply["model"],
                      ms=round((time.monotonic() - a0) * 1000))]
-    return _record(reply["text"], model, "gemini", reply["model"], attempts, False, t0)
+    return _record(reply["text"], model, provider, reply["model"], attempts, False, t0)
 
 
 def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0):

@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agent.llm import LLMError, configured_models
-from agent.proposer import policy_text, propose, validate
+from agent.llm import LLMError, configured_models, resolve
+from agent.proposer import answer_schema, policy_text, propose, validate
 from agent.stub import ACCESS_LINKS, PATH_LINKS, FaultyAgent, stub_agent
 from config import LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 from network.topology import LINKS, PATHS
@@ -198,6 +198,107 @@ def test_key_never_in_url():
     post, calls = fake_post([gemini_reply(json.dumps(GOOD), "m")])
     propose(S1, env={"GEMINI_API_KEY": "SECRET123"}, post=post)
     assert "SECRET123" not in calls[0]
+
+
+# --- Groq and Claude (added after Stage 7) --------------------------------
+
+def capture_post(reply):
+    """Fake post_json that records url, headers and body of the one call."""
+    seen = {}
+
+    def post(url, headers, body, timeout=None):
+        seen.update(url=url, headers=headers, body=body)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    return post, seen
+
+
+def groq_reply(text, model):
+    return {"choices": [{"message": {"content": text}}], "model": model}
+
+
+def claude_reply(text, model, thinking=True):
+    blocks = [{"type": "thinking", "thinking": ""}] if thinking else []
+    return {"content": blocks + [{"type": "text", "text": text}], "model": model,
+            "stop_reason": "end_turn"}
+
+
+@pytest.mark.parametrize("model, env, provider, model_id", [
+    ("A", {}, "gemini", "gemini-3.5-flash"),
+    ("groq", {}, "groq", "openai/gpt-oss-120b"),
+    ("claude", {}, "anthropic", "claude-haiku-5-5"),
+    ("claude", {"ANTHROPIC_MODEL": "claude-sonnet-5-5"}, "anthropic", "claude-sonnet-5-5"),
+    ("groq:qwen/qwen3-32b", {}, "groq", "qwen/qwen3-32b"),
+    ("gemini-3.5-flash-lite", {}, "gemini", "gemini-3.5-flash-lite"),   # bare id = Gemini
+])
+def test_resolve_model_slots(model, env, provider, model_id):
+    assert resolve(model, env) == (provider, model_id)
+
+
+def test_groq_request_and_reported_model():
+    post, seen = capture_post(groq_reply(json.dumps(GOOD), "openai/gpt-oss-120b"))
+    r = propose(S1, model="groq", env={"GROQ_API_KEY": "SECRET-G"}, post=post)
+    assert seen["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert seen["headers"] == {"Authorization": "Bearer SECRET-G"}
+    assert seen["body"]["temperature"] == 0
+    assert seen["body"]["response_format"] == {"type": "json_object"}
+    assert [m["role"] for m in seen["body"]["messages"]] == ["system", "user"]
+    assert r["answered_by"] == "groq" and r["valid"] and not r["fallback_used"]
+    assert r["attempts"][0]["provider"] == "groq"
+    assert r["model_requested"] == "openai/gpt-oss-120b"
+
+
+def test_groq_json_validate_failed_is_a_model_error_not_a_fallback():
+    err = LLMError('HTTP 400: {"error": {"code": "json_validate_failed"}}')
+    post, _ = capture_post(err)
+    r = propose(S1, model="groq", env={"GROQ_API_KEY": "k"}, post=post)
+    assert r["answered_by"] == "groq" and not r["fallback_used"]
+    assert not r["valid"] and r["proposal"]["action"] == "ESCALATE"
+
+
+def test_claude_request_schema_no_temperature_and_text_blocks_only():
+    post, seen = capture_post(claude_reply(json.dumps(GOOD), "claude-haiku-5-5"))
+    r = propose(S1, model="claude", env={"CLAUDE_API_KEY": "SECRET-C"}, post=post)
+    assert seen["url"] == "https://api.anthropic.com/v1/messages"
+    assert seen["headers"] == {"x-api-key": "SECRET-C", "anthropic-version": "2026-10-21"}
+    body = seen["body"]
+    assert "temperature" not in body                 # rejected by current Claude models
+    assert body["output_config"]["effort"] == "medium"
+    assert body["output_config"]["format"] == {"type": "json_schema", "schema": answer_schema()}
+    assert r["answered_by"] == "anthropic" and r["valid"] and r["model"] == "claude-haiku-5-5"
+    assert r["raw"] == json.dumps(GOOD)              # the thinking block is not the answer
+
+
+def test_anthropic_api_key_wins_over_claude_api_key():
+    post, seen = capture_post(claude_reply(json.dumps(GOOD), "m", thinking=False))
+    propose(S1, model="claude", env={"ANTHROPIC_API_KEY": "std", "CLAUDE_API_KEY": "alt"},
+            post=post)
+    assert seen["headers"]["x-api-key"] == "std"
+
+
+def test_claude_schema_does_not_hide_semantic_errors():
+    # The schema fixes the shape only: T2 contradicting T2_paths stays invalid.
+    bad = json.loads(json.dumps(GOOD))
+    bad["expected_test_results"]["T2"] = not bad["expected_test_results"]["T2"]
+    post, _ = capture_post(claude_reply(json.dumps(bad), "m"))
+    r = propose(S1, model="claude", env={"CLAUDE_API_KEY": "k"}, post=post)
+    assert not r["valid"] and "T2 contradicts T2_paths" in r["errors"]
+
+
+def test_schema_matches_the_validator():
+    sch = answer_schema()
+    assert set(sch["required"]) == set(GOOD) and set(sch["properties"]) == set(GOOD)
+    assert set(sch["properties"]["expected_test_results"]["required"]) ==         set(GOOD["expected_test_results"])
+
+
+@pytest.mark.parametrize("model, missing", [
+    ("groq", "no GROQ_API_KEY"), ("claude", "no ANTHROPIC_API_KEY or CLAUDE_API_KEY")])
+def test_new_providers_without_key_fall_back_to_stub(model, missing):
+    post, _ = capture_post(AssertionError("must not be called"))
+    r = propose(S1, model=model, env={}, post=post)
+    assert r["answered_by"] == "stub" and r["fallback_used"]
+    assert r["attempts"][0]["error"] == missing
 
 
 def stub_record(state):
