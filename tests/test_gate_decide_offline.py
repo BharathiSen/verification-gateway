@@ -171,6 +171,13 @@ def test_action_not_allowed_blocked():
     assert decide(r, gate())["decision"] == "BLOCK"
 
 
+@pytest.mark.parametrize("target", [["backup"], {"path": "backup"}, "r3"])
+def test_odd_target_blocked_not_crash(target):
+    # A list/dict target once crashed with "unhashable type" (review of Stage 5).
+    r = with_proposal(stub(L1), target_path=target)
+    assert decide(r, gate(lossy={"r2-r4"}))["decision"] == "BLOCK"
+
+
 def test_escalate_passed_through_with_warnings():
     # The agent escalates a grey-zone state and wrongly predicts T4 = down.
     r = with_prediction(stub(GREY), T4=False)
@@ -235,7 +242,11 @@ def test_current_t2_wrong_without_loss_blocks():
 # --- architecture --------------------------------------------------------
 
 def test_gate_never_imports_agent_or_controller():
-    for f in Path("gate").glob("*.py"):
+    # Path from this file, not the current folder: started from elsewhere,
+    # Path("gate") found no files and the test passed without checking anything.
+    files = list(Path(__file__).resolve().parent.parent.joinpath("gate").glob("*.py"))
+    assert len(files) >= 4      # __init__, oam, check, decide
+    for f in files:
         for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module or ""] if isinstance(node, ast.ImportFrom) else []

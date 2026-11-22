@@ -14,8 +14,6 @@ from config import (ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT,
                     TARGET_LOSS_MAX_PCT, TESTS_THAT_MATTER)
 from network.topology import PATHS
 
-TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
-
 
 def current_path(t3_measured):
     """The path traffic uses, from the gate's own route read (T3).
@@ -125,7 +123,9 @@ def decide(record, results):
     if not record["valid"]:
         return dict(out, decision="ESCALATE",
                     reason="invalid proposal: " + "; ".join(record["errors"]))
-    if action not in ACTIONS or (action == "REROUTE" and target not in PATHS):
+    # Compare against tuples, not the dict: `in dict` hashes the value, so a
+    # list from a record that skipped validation would crash instead of BLOCK.
+    if action not in ACTIONS or (action == "REROUTE" and target not in tuple(PATHS)):
         return dict(out, decision="BLOCK", reason=f"action {action!r}/{target!r} not allowed")
 
     mm = compare(p["expected_test_results"], t, action, cur)
