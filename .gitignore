@@ -1,6 +1,9 @@
 # Secrets
 .env
 
+# Local rules for Claude; kept on this machine only.
+CLAUDE.md
+
 # Run logs are produced per run; never commit them as "results".
 runs/*
 !runs/.gitkeep
