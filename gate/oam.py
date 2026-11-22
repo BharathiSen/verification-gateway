@@ -11,14 +11,14 @@ a proposed fix is Stage 5's job, not this file's.
 """
 import time
 
+from config import LOSS_HEALTHY_MAX_PCT as LOSS_OK_PCT
 from network.probes import ping
 from network.topology import HOST_A_NET, HOST_B_IP, HOST_B_NET, LINKS, PATHS, link_intfs
 from telemetry.state import intf_up, route_path
 
-# Above this round-trip loss a link or path is "lossy". 5% leaves room for a
-# stray drop on a healthy link while 30%-per-direction faults (~51% round
-# trip) are far above it.
-LOSS_OK_PCT = 5.0
+# "passed" in T1/T5 means loss at or below the healthy threshold from config.
+# T5 reports the raw per-link loss too, so the Stage 5 decision can apply the
+# stricter TARGET_LOSS_MAX_PCT to the path we would reroute onto.
 
 
 def _result(tid, name, passed, measured, detail, t0):
