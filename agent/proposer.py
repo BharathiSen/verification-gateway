@@ -143,7 +143,7 @@ def _escalate(errors):
             "reasoning": "; ".join(errors)}
 
 
-def propose(state, model=None, use_llm=True, env=None, post=post_json):
+def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=True):
     """Ask one LLM; fall back to the stub only when it gives no answer.
 
     model: a slot ("A", "B", "groq", "claude"), "provider:id", or a bare
@@ -151,6 +151,9 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json):
     fails validation is NOT handed to the stub: it is that model's answer, so
     it becomes ESCALATE and counts as a model error.
     use_llm=False means "stub agent" on purpose (no fallback involved).
+    fallback=False (Stage 9 batches): no stub answer; the LLMError is raised
+    so the caller records "no answer" and skips the run, and a model's rows
+    never contain stub answers. The demo keeps the default (True).
     """
     t0 = time.monotonic()
     env = load_env() if env is None else env
@@ -165,6 +168,8 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json):
         reply = call_llm(provider, policy_text(), user_text(state), model, env,
                          schema=answer_schema(), post=post)
     except LLMError as e:
+        if not fallback:
+            raise
         attempts = [dict(attempt, ok=False, error=str(e),
                          ms=round((time.monotonic() - a0) * 1000))]
         return _record(json.dumps(stub_agent(state)), model, "stub", "rule-based stub",

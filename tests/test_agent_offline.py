@@ -186,6 +186,23 @@ def test_http_error_falls_back_to_stub_never_to_other_model():
     assert r["attempts"][0]["error"] == "HTTP 429: quota" and r["attempts"][0]["ok"] is False
 
 
+def test_fallback_off_raises_instead_of_stub():
+    # Stage 9 batches: no answer must not become a stub row for this model.
+    post, calls = fake_post([LLMError("HTTP 429: quota")])
+    with pytest.raises(LLMError, match="HTTP 429"):
+        propose(S1, model="groq", env={"GROQ_API_KEY": "k"}, post=post, fallback=False)
+    assert len(calls) == 1
+    with pytest.raises(LLMError, match="no GROQ_API_KEY"):
+        propose(S1, model="groq", env={}, fallback=False)
+
+
+def test_fallback_off_keeps_real_and_invalid_answers():
+    post, _ = fake_post([gemini_reply("reroute please", "m")])
+    r = propose(S1, env=KEY, post=post, fallback=False)
+    assert r["answered_by"] == "gemini" and not r["valid"] and not r["fallback_used"]
+    assert propose(S1, use_llm=False, env={}, fallback=False)["answered_by"] == "stub"
+
+
 def test_invalid_answer_escalates_without_stub():
     post, calls = fake_post([gemini_reply("reroute please", "gemini-3.5-flash")])
     r = propose(S1, env=KEY, post=post)

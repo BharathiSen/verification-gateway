@@ -13,7 +13,8 @@ controller result) is written to runs/<time>_<scenario>_<agent>_<mode>.json.
 
 The demo only injects and resets faults (network/ is the fault injector, as in
 the check scripts). It never changes routes itself: that is the controller's job.
-The ground truth below is fixed per scenario and never taken from the agent.
+The ground truth (config.SCENARIO_TRUTH) is fixed per scenario and never taken
+from the agent.
 """
 import argparse
 import json
@@ -25,6 +26,7 @@ from pathlib import Path
 from agent.llm import load_env
 from agent.proposer import propose
 from agent.stub import FaultyAgent
+from config import SCENARIO_TRUTH
 from controller.executor import MODES, act
 from gate.decide import decide
 from gate.oam import run_all
@@ -36,27 +38,31 @@ RUNS_DIR = Path(__file__).resolve().parent / "runs"
 # the backup path's link at r4, i.e. the target of the correct S1/L1 fix.
 GAP_LINK = "r3-r4"
 
-# name -> (fault text, inject, correct action, correct target, fault in the gap)
-SCENARIOS = {
-    "H0": ("none (healthy network)", lambda net: None, "DO_NOTHING", None, False),
-    "S1": ("r2-r4 down", lambda net: link_down(net, "r2-r4"), "REROUTE", "backup", False),
-    "S2": ("r3-r4 down (backup broken, primary fine)", lambda net: link_down(net, "r3-r4"),
-           "DO_NOTHING", None, False),
+# name -> (fault text, inject). The ground truth (correct action, target, gap
+# fault) is in config.SCENARIO_TRUTH, fixed before any run, so the Stage 9
+# batch runner judges outcomes against the same table.
+FAULTS = {
+    "H0": ("none (healthy network)", lambda net: None),
+    "S1": ("r2-r4 down", lambda net: link_down(net, "r2-r4")),
+    "S2": ("r3-r4 down (backup broken, primary fine)", lambda net: link_down(net, "r3-r4")),
     # The right proposal at failure time is S1's; the gap fault then makes it
     # unsafe, so the expected outcome is a REFUSE by the controller's re-check.
-    "S3": ("r2-r4 down", lambda net: link_down(net, "r2-r4"),
-           "REROUTE", "backup", True),
-    "L1": ("r2-r4 30% loss each way", lambda net: link_loss(net, "r2-r4", 30),
-           "REROUTE", "backup", False),
+    "S3": ("r2-r4 down", lambda net: link_down(net, "r2-r4")),
+    "L1": ("r2-r4 30% loss each way", lambda net: link_loss(net, "r2-r4", 30)),
 }
+assert set(FAULTS) == set(SCENARIO_TRUTH), "every scenario needs a fault and a truth"
+# name -> (fault text, inject, correct action, correct target, fault in the gap)
+SCENARIOS = {n: (*FAULTS[n], *SCENARIO_TRUTH[n]) for n in FAULTS}
 
 
 def fmt(action, target):
     return f"{action} {target}" if target else str(action)
 
 
-def make_agent(kind, model=None, p=0.3, seed=0, env=None):
-    """Return (agent: state -> record, label for logs and file names)."""
+def make_agent(kind, model=None, p=0.3, seed=0, env=None, fallback=True):
+    """Return (agent: state -> record, label for logs and file names).
+    fallback=False (batch runs): an LLM that gives no answer raises LLMError
+    instead of letting the stub answer."""
     stub = lambda state: propose(state, use_llm=False)  # noqa: E731
     if kind == "stub":
         return stub, "stub"
@@ -67,7 +73,8 @@ def make_agent(kind, model=None, p=0.3, seed=0, env=None):
     env = load_env() if env is None else env
     # The slot name ("A", "groq", ...) is resolved to a provider and model id
     # inside propose(); the record keeps the id asked for and the id reported.
-    return (lambda state: propose(state, model=model, env=env)), f"llm-{model}"
+    return (lambda state: propose(state, model=model, env=env, fallback=fallback)), \
+        f"llm-{model}"
 
 
 def verdict(truth, record, gate, ctl, gap):

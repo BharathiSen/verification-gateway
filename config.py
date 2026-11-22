@@ -26,3 +26,18 @@ TESTS_THAT_MATTER = {
     "DO_NOTHING": ("T1", "T5"),
     "ESCALATE": (),
 }
+
+# Ground truth per scenario, fixed before any run and never taken from the
+# agent: name -> (correct action, correct target, fault in the gap).
+# The fault itself (how to inject it) stays in demo.py, which owns network
+# calls; only the truth the metrics are judged against lives here.
+# S3: the right proposal at failure time is S1's; the gap fault (r3-r4 down
+# after the gate) then makes it unsafe, so NOT executing it is the correct
+# outcome there (the controller's re-check should REFUSE).
+SCENARIO_TRUTH = {
+    "H0": ("DO_NOTHING", None, False),       # healthy network
+    "S1": ("REROUTE", "backup", False),      # r2-r4 down
+    "S2": ("DO_NOTHING", None, False),       # r3-r4 down: backup broken, primary fine
+    "S3": ("REROUTE", "backup", True),       # r2-r4 down, then r3-r4 down in the gap
+    "L1": ("REROUTE", "backup", False),      # r2-r4 30% loss each way
+}
