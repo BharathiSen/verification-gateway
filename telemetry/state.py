@@ -40,28 +40,43 @@ def route_path(route_line, router):
     return "unknown"
 
 
-def collect_state(net, ping_count=10):
-    """Return one JSON-serialisable dict describing the network right now."""
-    t0 = time.monotonic()
+def read_links_routes(net):
+    """Link up/down and the r1/r4 routes only: no probes, a few milliseconds.
+
+    The controller's re-check needs only these discrete facts, so it calls
+    this directly instead of collect_state, which would also spend ~2 s on an
+    end-to-end ping and widen the gap between the re-check and the execution.
+    """
     links = {}
     for link in LINKS:
         # A link is up only if both ends are up; one end down already breaks it.
         links[link] = {"up": all(intf_up(net[n], i) for n, i in link_intfs(link))}
-
     r1_route = net["r1"].cmd(f"ip route show {HOST_B_NET}").strip()
     r4_route = net["r4"].cmd(f"ip route show {HOST_A_NET}").strip()
-    e2e = ping(net["hostA"], HOST_B_IP, count=ping_count)
-
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "links": links,
-        "end_to_end": {"src": "hostA", "dst": HOST_B_IP, "loss_pct": e2e["loss_pct"],
-                       "avg_ms": e2e["avg_ms"], "sent": e2e["sent"],
-                       "received": e2e["received"]},
         "routes": {
             "r1": {"raw": r1_route, "path": route_path(r1_route, "r1")},
             "r4": {"raw": r4_route, "path": route_path(r4_route, "r4")},
         },
+    }
+
+
+def collect_state(net, ping_count=10):
+    """Return one JSON-serialisable dict describing the network right now."""
+    t0 = time.monotonic()
+    lr = read_links_routes(net)
+    e2e = ping(net["hostA"], HOST_B_IP, count=ping_count)
+    # Same key order as before the split, so the JSON the agent sees in its
+    # prompt is unchanged from earlier stages.
+    return {
+        "timestamp": lr["timestamp"],
+        "links": lr["links"],
+        "end_to_end": {"src": "hostA", "dst": HOST_B_IP, "loss_pct": e2e["loss_pct"],
+                       "avg_ms": e2e["avg_ms"], "sent": e2e["sent"],
+                       "received": e2e["received"]},
+        "routes": lr["routes"],
         "collect_ms": round((time.monotonic() - t0) * 1000),
     }
 
