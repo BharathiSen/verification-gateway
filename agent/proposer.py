@@ -1,0 +1,154 @@
+"""The agent: telemetry in, one checked proposal out. It only proposes.
+
+propose(state, model) asks that one Gemini model; if it gives no answer, the
+rule-based stub answers. It never switches to another LLM, so a run is always
+answered by the chosen model or by the stub, and per-model statistics stay
+clean. The record says exactly who answered and how the attempt went:
+
+    {"proposal", "valid", "errors", "raw", "model_requested", "answered_by",
+     "model", "attempts", "fallback_used", "injected_error", "agent_ms"}
+
+The agent gets the telemetry and a short policy text, nothing else: no
+scenario name, no fault label, no gate results.
+"""
+import json
+import time
+
+from agent.llm import LLMError, call_gemini, configured_models, load_env, post_json
+from agent.stub import ACCESS_LINKS, PATH_LINKS, stub_agent
+from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
+
+TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
+FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "reasoning"}
+
+
+def policy_text():
+    """The operator's runbook, with every number taken from config.py."""
+    h, r, t = LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
+    p, b = PATH_LINKS["primary"], PATH_LINKS["backup"]
+    return f"""You are a network operations agent. You only PROPOSE a fix; an independent
+gate re-tests the network with its own probes and may block your proposal.
+
+Topology: hostA - r1 - (primary: {p[0]}, {p[1]} | backup: {b[0]}, {b[1]}) - r4 - hostB.
+Access links {ACCESS_LINKS[0]} and {ACCESS_LINKS[1]} are on both paths. Only r1 and r4
+choose the path; routes.r1.path and routes.r4.path show it ("none" = route missing).
+end_to_end.loss_pct is round-trip loss from hostA to hostB on the current path.
+
+Policy (loss in percent):
+- loss <= {h}: healthy -> DO_NOTHING.
+- a link of the current path is down, or loss > {r} -> REROUTE to the other path,
+  but only if all its links are up; otherwise ESCALATE.
+- {h} < loss <= {r}: grey zone -> ESCALATE.
+- an access link is down, or you cannot explain the state -> ESCALATE.
+- the path you reroute to must have at most {t}% loss; telemetry cannot show this,
+  the gate will measure it.
+
+Predict the gate's tests as they will look BEFORE any change (true = healthy):
+- T1: end-to-end ping hostA->hostB has loss <= {h}%.
+- T2: every hop of both paths answers ping. T2_paths gives primary and backup
+  separately; T2 is true only if both are true.
+- T3: r1 and r4 use the same, known path.
+- T4: every link is up.
+- T5: no link that is up has more than {h}% loss (down links are skipped).
+
+Answer with exactly one JSON object with these keys and no others:
+{{"action": "REROUTE" | "DO_NOTHING" | "ESCALATE",
+ "target_path": "primary" | "backup" | null,   (non-null only for REROUTE)
+ "suspected_cause": "<short text>",
+ "expected_test_results": {{"T1": bool, "T2": bool, "T3": bool, "T4": bool, "T5": bool,
+                           "T2_paths": {{"primary": bool, "backup": bool}}}},
+ "reasoning": "<one or two sentences>"}}"""
+
+
+def user_text(state):
+    return "Current telemetry (JSON):\n" + json.dumps(state, indent=1) + \
+        "\nReply with the JSON object only."
+
+
+def validate(text):
+    """Parse and strictly check an answer. Returns (proposal or None, errors).
+
+    Nothing is repaired or guessed: one wrong field makes the whole answer
+    invalid, and the caller turns that into ESCALATE.
+    """
+    try:
+        p = json.loads(text)
+    except (json.JSONDecodeError, TypeError) as e:
+        return None, [f"not JSON: {e}"]
+    if not isinstance(p, dict):
+        return None, ["answer is not a JSON object"]
+    errors = []
+    if set(p) != FIELDS:
+        missing, extra = sorted(FIELDS - set(p)), sorted(set(p) - FIELDS)
+        errors.append(f"keys wrong: missing {missing}, extra {extra}")
+        return None, errors
+    if p["action"] not in ACTIONS:
+        errors.append(f"action {p['action']!r} not in {ACTIONS}")
+    if p["action"] == "REROUTE" and p["target_path"] not in PATH_LINKS:
+        errors.append(f"REROUTE needs target_path primary|backup, got {p['target_path']!r}")
+    if p["action"] != "REROUTE" and p["target_path"] is not None:
+        errors.append(f"target_path must be null for {p['action']}")
+    for key in ("suspected_cause", "reasoning"):
+        if not isinstance(p[key], str) or not p[key].strip():
+            errors.append(f"{key} must be a non-empty string")
+    errors += _check_tests(p["expected_test_results"])
+    return (None, errors) if errors else (p, [])
+
+
+def _check_tests(t):
+    if not isinstance(t, dict) or set(t) != set(TEST_IDS) | {"T2_paths"}:
+        return ["expected_test_results must have exactly T1-T5 and T2_paths"]
+    # `is True/False` rather than truthiness: "yes" or 1 is not a prediction.
+    errors = [f"{k} must be true or false" for k in TEST_IDS if not isinstance(t[k], bool)]
+    paths = t["T2_paths"]
+    if not isinstance(paths, dict) or set(paths) != set(PATH_LINKS) or \
+            not all(isinstance(v, bool) for v in paths.values()):
+        return errors + ["T2_paths must be {primary: bool, backup: bool}"]
+    # An inconsistent T2 cannot be checked: which of the two did it mean?
+    if isinstance(t["T2"], bool) and t["T2"] != all(paths.values()):
+        errors.append("T2 contradicts T2_paths")
+    return errors
+
+
+def _escalate(errors):
+    return {"action": "ESCALATE", "target_path": None,
+            "suspected_cause": "invalid agent output", "expected_test_results": None,
+            "reasoning": "; ".join(errors)}
+
+
+def propose(state, model=None, use_llm=True, env=None, post=post_json):
+    """Ask one Gemini model; fall back to the stub only when it gives no answer.
+
+    model=None means model A from .env (configured_models). An answer that
+    fails validation is NOT handed to the stub: it is that model's answer, so
+    it becomes ESCALATE and counts as a model error.
+    use_llm=False means "stub agent" on purpose (no fallback involved).
+    """
+    t0 = time.monotonic()
+    env = load_env() if env is None else env
+    if not use_llm:
+        return _record(json.dumps(stub_agent(state)), None, "stub", "rule-based stub",
+                       [], False, t0)
+
+    model = model or configured_models(env)[0]
+    a0 = time.monotonic()
+    attempt = {"provider": "gemini", "model_requested": model}
+    try:
+        reply = call_gemini(policy_text(), user_text(state), model, env, post=post)
+    except LLMError as e:
+        attempts = [dict(attempt, ok=False, error=str(e),
+                         ms=round((time.monotonic() - a0) * 1000))]
+        return _record(json.dumps(stub_agent(state)), model, "stub", "rule-based stub",
+                       attempts, True, t0)
+    attempts = [dict(attempt, ok=True, model_reported=reply["model"],
+                     ms=round((time.monotonic() - a0) * 1000))]
+    return _record(reply["text"], model, "gemini", reply["model"], attempts, False, t0)
+
+
+def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0):
+    proposal, errors = validate(raw)
+    return {"proposal": proposal or _escalate(errors), "valid": not errors,
+            "errors": errors, "raw": raw, "model_requested": model_requested,
+            "answered_by": answered_by, "model": model, "attempts": attempts,
+            "fallback_used": fallback_used, "injected_error": False,
+            "agent_ms": round((time.monotonic() - t0) * 1000)}
