@@ -61,3 +61,27 @@ Suggested framing: *an open, reproducible Mininet prototype that operationalizes
 NMRG/OPSAWG drafts, and measures what each component contributes.*
 Report metrics that match prior work, so readers can compare: **Unsafe APPLY rate**
 (WirelessOpsAgent), **wrong-fix rate** (VeriOps-Agent), recovery rate, and added latency.
+
+## Possible weaknesses of prior work, and how VeriFix answers each
+These come from **abstracts only**. Each one is a *possible* weakness to confirm
+when reading the full paper, never something to assert in print before then.
+
+| Prior work | Possible weakness | VeriFix design answer | What we must measure |
+|---|---|---|---|
+| Feasibility-Shield 6G | Checks fixes in a **simulator** (gap between model and reality); n=5 runs; no check between validation and actuation | Gate probes the **live** emulated data plane; controller re-checks right before acting | S1/S3 counts over N runs |
+| VeriOps-Agent | **Calibrated score threshold** (dataset-specific); evidence may be agent-produced (circular) | Gate collects its **own** evidence; pass/fail checks against falsifiable predictions; no tuned threshold | Wrong-fix rate, ungated vs full |
+| WirelessOpsAgent | Telemetry faults are **synthetic** benchmark episodes; grounding happens **inside the agent** | Real state change in a live network during the gap; checker is a **separate module** the agent cannot import | Unsafe APPLY rate, gate-only vs full (S3) |
+| GuardedAct | Digital-twin fidelity; about 8 s extra recovery time; microservices | No twin: direct OAM tests; report our added latency | Gate and controller latency |
+| EvidenceNet | Checks **after** the change; a wrong action has already run | Checks **before** execution | Prevented vs detected |
+| Ikeuchi et al. (ICCCN) | Safety constraints live **in the agent's own workflow** (self-policing) | Separation of powers: propose / verify / execute in three modules | Agent error model p sweep |
+| Benchmarks (OperAID, NetArena, NIKA, Cornetto) | Measure agent **capability**, not whether a gate stops bad actions | We measure the gate, not the agent | Per-model LLM error rate as context |
+| Bilal survey | Itself reports little end-to-end evidence for independent gates in closed loop | We supply a small, open, reproducible data point | Everything above, with released logs |
+| IETF drafts (LLM4Net, governance, ICON) | Principles only; no reference implementation or measurements | Map each module to a draft principle | Qualitative mapping table |
+
+Gaps common to many of these, which we can deliberately cover:
+1. No ablation that attributes safety to each component (we have `ungated`/`gate-only`/`full`).
+2. Rarely report the **cost** of safety: false blocks of correct fixes and added latency.
+3. Single LLM or proprietary setup; code often "to be released" (we release code and run logs, with per-model results).
+
+Our own limitations, to state upfront: a 6-node topology, few fault types, emulation
+rather than real hardware, a scripted state change in the gap, and a small N.
