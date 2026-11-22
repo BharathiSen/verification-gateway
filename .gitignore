@@ -5,6 +5,8 @@
 CLAUDE.md
 docs/PLAN.md
 
+docs/
+
 # Run logs are produced per run; never commit them as "results".
 runs/*
 !runs/.gitkeep
