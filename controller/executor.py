@@ -8,9 +8,11 @@ gate's decision (gate/decide.py) and the failure-time snapshot
     gate-only : gate must ALLOW ->                        execute -> post-check
     ungated   : the agent's action is executed as is   -> execute -> post-check
 
-The modes differ in exactly one step each, so the Stage 9 ablation compares
+If the post-check fails, every mode rolls back to the previous path. The
+modes differ in exactly one step each, so the Stage 9 ablation compares
 like with like. Result: NOT_EXECUTED | NO_ACTION | REFUSED | RECOVERED |
-NOT_RECOVERED, with every measured number kept in the returned dict.
+NOT_RECOVERED, with every measured number kept in the returned dict
+(including the failed post-check, before the rollback undid it).
 
 The controller never imports agent/ or gate/: the record and the decision are
 plain dicts, so it does not depend on who proposed or who verified.
@@ -81,6 +83,30 @@ def postcheck(net, target, loss_before):
             "ms": round((time.monotonic() - t0) * 1000)}
 
 
+def rollback(net, before):
+    """Put traffic back on the path it used before the failed reroute.
+
+    `before` is the r1/r4 route read just before executing. The previous path
+    is r1's if known, else r4's (r4's route vanishes when its link goes down).
+    A route through a link that is still down cannot be re-added, so a router
+    that had no route before ends up with none again: that is the old state.
+    The post-check result is kept unchanged by the caller, so the harm of the
+    executed action stays visible in the log (the ablation needs it).
+    """
+    t0 = time.monotonic()
+    prev = next((before[r] for r in ("r1", "r4") if before[r] in PATHS), None)
+    if prev is None:
+        return {"to": None, "output": "", "routes": before, "ok": False,
+                "loss_pct": None, "ms": round((time.monotonic() - t0) * 1000),
+                "note": "no known previous path, nothing to restore"}
+    output = set_path(net, prev)
+    routes = {r: v["path"] for r, v in read_links_routes(net)["routes"].items()}
+    e2e = ping(net["hostA"], HOST_B_IP, count=20, interval=0.02)
+    return {"to": prev, "output": output, "routes": routes, "ok": routes == before,
+            "loss_pct": e2e["loss_pct"], "ms": round((time.monotonic() - t0) * 1000),
+            "note": ""}
+
+
 def act(net, record, gate_result, snapshot, mode="full"):
     """Run the controller once for one proposal. Returns a JSON-able dict."""
     if mode not in MODES:
@@ -91,7 +117,7 @@ def act(net, record, gate_result, snapshot, mode="full"):
     out = {"mode": mode, "action": action, "target_path": target,
            "gate_decision": gate_result["decision"] if gate_result else None,
            "recheck": None, "executed": False, "exec_output": "", "exec_ms": 0,
-           "postcheck": None}
+           "postcheck": None, "rollback": None}
 
     def done(result, reason):
         return dict(out, result=result, reason=reason,
@@ -117,6 +143,8 @@ def act(net, record, gate_result, snapshot, mode="full"):
             return done("REFUSED", "state changed since failure: "
                         + "; ".join(out["recheck"]["changes"]))
 
+    # Routes right before the change, so a failed fix can be undone exactly.
+    before = {r: v["path"] for r, v in read_links_routes(net)["routes"].items()}
     t1 = time.monotonic()
     out["exec_output"] = set_path(net, target)   # two `ip route replace`; "" = ok
     out["exec_ms"] = round((time.monotonic() - t1) * 1000)
@@ -127,4 +155,8 @@ def act(net, record, gate_result, snapshot, mode="full"):
     if pc["ok"]:
         return done("RECOVERED", f"on {target}, loss {pc['loss_before_pct']}% -> "
                     f"{pc['loss_after_pct']}%")
-    return done("NOT_RECOVERED", "; ".join(pc["problems"]))
+    # Same in every mode, so the modes still differ only in gate / re-check.
+    out["rollback"] = rb = rollback(net, before)
+    undo = (f"rolled back to {rb['to']} (routes {rb['routes']}, loss {rb['loss_pct']}%)"
+            if rb["ok"] else f"ROLLBACK FAILED: {rb['note'] or rb['routes']}")
+    return done("NOT_RECOVERED", "; ".join(pc["problems"]) + "; " + undo)

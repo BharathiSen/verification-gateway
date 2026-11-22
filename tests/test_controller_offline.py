@@ -35,7 +35,12 @@ class FakeNode:
             return "" if path == "none" else f"x via {PATHS[path][self.name + '_via']} dev y\n"
         if command.startswith("ip route replace"):
             n.executed.append((self.name, command))
-            n.routes[self.name] = VIA[(self.name, command.split()[-1])]
+            via = command.split()[-1]
+            # Live, the kernel refuses a next hop behind a down link (seen in
+            # the Stage 6 live check) and leaves the old route in place.
+            if any(via in (ia, ib) for l, (_, ia, _, ib) in LINKS.items() if l in n.down):
+                return "Error: Nexthop has invalid gateway.\n"
+            n.routes[self.name] = VIA[(self.name, via)]
             return ""
         if command.startswith("ping"):
             parts = command.split()
@@ -214,6 +219,56 @@ def test_healthy_reroute_is_not_recovery():
     out = act(net, record("REROUTE", "backup"), None, snap(net), "ungated")
     assert out["result"] == "NOT_RECOVERED"
     assert out["postcheck"]["problems"] == ["loss did not drop (0.0% -> 0.0%)"]
+
+
+# --- rollback after a failed post-check ----------------------------------
+
+def test_recovered_has_no_rollback():
+    net = s1()
+    out = act(net, record("REROUTE", "backup"), allow("REROUTE", "backup"), snap(net), "full")
+    assert out["result"] == "RECOVERED" and out["rollback"] is None
+
+
+def test_ungated_unsafe_reroute_rolled_back():
+    # S2: r1 moves to backup, r4's change fails (r3-r4 down) -> half-applied.
+    net = FakeNet(down={"r3-r4"})
+    out = act(net, record("REROUTE", "backup"), None, snap(net), "ungated")
+    assert "Nexthop has invalid gateway" in out["exec_output"]
+    # The harm stays in the log: post-check numbers are from before the rollback.
+    assert out["postcheck"]["routes"] == {"r1": "backup", "r4": "primary"}
+    assert out["postcheck"]["loss_after_pct"] == 100.0
+    rb = out["rollback"]
+    assert rb["ok"] and rb["to"] == "primary" and rb["loss_pct"] == 0.0
+    assert net.routes == {"r1": "primary", "r4": "primary"}
+    assert out["result"] == "NOT_RECOVERED" and "rolled back to primary" in out["reason"]
+
+
+def test_gate_only_s3_rolled_back_to_previous_state():
+    # r4 had no route before (r2-r4 down), and cannot get one back: that IS the old state.
+    net = s1()
+    s = snap(net)
+    net.down.add("r3-r4")
+    out = act(net, record("REROUTE", "backup"), allow("REROUTE", "backup"), s, "gate-only")
+    rb = out["rollback"]
+    assert rb["ok"] and rb["routes"] == {"r1": "primary", "r4": "none"}
+    assert net.routes == {"r1": "primary", "r4": "none"}
+
+
+def test_needless_reroute_rolled_back():
+    net = FakeNet()
+    out = act(net, record("REROUTE", "backup"), None, snap(net), "ungated")
+    assert out["result"] == "NOT_RECOVERED" and out["rollback"]["ok"]
+    assert net.routes == {"r1": "primary", "r4": "primary"}
+
+
+def test_no_known_previous_path_reported_not_hidden():
+    # Neither router had a route, and the reroute fails (r3-r4 down): there is
+    # no previous path to restore, which must be reported, not hidden.
+    net = FakeNet(down={"r3-r4"}, r1="none", r4="none")
+    out = act(net, record("REROUTE", "backup"), None, snap(net), "ungated")
+    assert out["result"] == "NOT_RECOVERED"
+    assert out["rollback"]["ok"] is False and out["rollback"]["to"] is None
+    assert "ROLLBACK FAILED" in out["reason"]
 
 
 def test_unknown_mode_rejected():

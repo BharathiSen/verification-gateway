@@ -94,7 +94,14 @@ def run_case(net, name, mode, fault, gap, action, target, want_gate, want_result
         pc = out["postcheck"]
         print(f"  [POSTCHECK] routes={pc['routes']} loss {pc['loss_before_pct']}% -> "
               f"{pc['loss_after_pct']}% ok={pc['ok']} ({pc['ms']} ms)")
-    good = ok and out["result"] == want_result
+    rb_ok = True
+    if out["result"] == "NOT_RECOVERED":
+        # A failed fix must be undone: routes back to the pre-execution state.
+        rb = out["rollback"]
+        rb_ok = bool(rb and rb["ok"])
+        print(f"  [ROLLBACK] to={rb['to']} output={rb['output']!r} routes={rb['routes']} "
+              f"loss={rb['loss_pct']}% ok={rb['ok']} ({rb['ms']} ms)")
+    good = ok and out["result"] == want_result and rb_ok
     print(f"[{'PASS' if good else 'FAIL'}] controller {out['result']} (expected {want_result}, "
           f"{out['controller_ms']} ms): {out['reason']}")
     return good
