@@ -64,6 +64,12 @@ def test_policy_text_uses_config_numbers():
         assert str(n) in text
 
 
+def test_policy_text_says_loss_does_not_fail_t2():
+    # gate/oam.py T2 passes with >=1 of 10 replies per hop; both Gemini models
+    # mispredicted T2 under loss when the text only said "answers ping".
+    assert "loss does NOT fail T2" in policy_text()
+
+
 @pytest.mark.parametrize("state, action, target", [
     (H0, "DO_NOTHING", None), (S1, "REROUTE", "backup"), (S2, "DO_NOTHING", None),
     (L1, "REROUTE", "backup"), (GREY, "ESCALATE", None), (ACCESS, "ESCALATE", None),
@@ -103,6 +109,10 @@ def changed(**kw):
     (changed(confidence=0.9), "extra ['confidence']"),
     (changed(action="RESTART"), "not in"),
     (changed(target_path=None), "REROUTE needs target_path"),
+    # Unhashable values used to crash validate() (found in the Stage 0-4 review).
+    (changed(target_path=["backup"]), "REROUTE needs target_path"),
+    (changed(target_path={"path": "backup"}), "REROUTE needs target_path"),
+    (changed(action=["REROUTE"]), "not in"),
     (changed(action="DO_NOTHING"), "must be null"),
     (changed(suspected_cause=""), "suspected_cause"),
     (changed(expected_test_results=dict(GOOD["expected_test_results"], T1="pass")), "T1 must be"),

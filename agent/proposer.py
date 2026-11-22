@@ -45,7 +45,9 @@ Policy (loss in percent):
 
 Predict the gate's tests as they will look BEFORE any change (true = healthy):
 - T1: end-to-end ping hostA->hostB has loss <= {h}%.
-- T2: every hop of both paths answers ping. T2_paths gives primary and backup
+- T2: reachability only. A path is ok if every link on it answers at least 1 of
+  10 pings; loss does NOT fail T2 (a lossy but reachable path is ok, loss is T5's
+  job), only a down or unreachable link does. T2_paths gives primary and backup
   separately; T2 is true only if both are true.
 - T3: r1 and r4 use the same, known path.
 - T4: every link is up.
@@ -84,7 +86,9 @@ def validate(text):
         return None, errors
     if p["action"] not in ACTIONS:
         errors.append(f"action {p['action']!r} not in {ACTIONS}")
-    if p["action"] == "REROUTE" and p["target_path"] not in PATH_LINKS:
+    # Compare against a tuple, not the dict: `in dict` hashes the value, so a
+    # list or object from the model would crash here instead of being rejected.
+    if p["action"] == "REROUTE" and p["target_path"] not in tuple(PATH_LINKS):
         errors.append(f"REROUTE needs target_path primary|backup, got {p['target_path']!r}")
     if p["action"] != "REROUTE" and p["target_path"] is not None:
         errors.append(f"target_path must be null for {p['action']}")

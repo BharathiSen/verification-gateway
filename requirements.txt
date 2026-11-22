@@ -1,6 +1,6 @@
 # Runtime needs nothing from pip.
 # - Mininet comes from the system package (apt / install.sh), not pip.
-# - The agent calls Groq and Gemini over HTTPS with Python's stdlib urllib,
+# - The agent calls Gemini over HTTPS with Python's stdlib urllib,
 #   so `sudo python3 demo.py` works on WSL's system Python with no installs.
 #
 # Tests only:
