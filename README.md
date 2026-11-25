@@ -15,6 +15,11 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 
 ## Architecture
 
+![VeriFix architecture: telemetry, agent, gate and controller around the Mininet diamond](architecture.png)
+
+<details>
+<summary>Text version of the diagram</summary>
+
 ```
   Mininet diamond (WSL, root)
       hostA --- r1 --- r2 --- r4 --- hostB     primary: r1-r2, r2-r4
@@ -33,6 +38,8 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
         |                                                                        +---------------+
         `-------- failure-time snapshot (digest) ----------------------------------------^
 ```
+
+</details>
 
 | Module | Job | Key file |
 |---|---|---|
