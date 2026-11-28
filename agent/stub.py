@@ -11,23 +11,21 @@ controlled, seeded variable instead of a hand-picked bad answer.
 import random
 
 from config import LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT
-
-# What every agent is told about the topology. Written out here because agent/
-# must not import network/; tests/test_agent_offline.py checks it still matches
-# network/topology.py, so the two cannot drift apart silently.
-PATH_LINKS = {"primary": ["r1-r2", "r2-r4"], "backup": ["r1-r3", "r3-r4"]}
-ACCESS_LINKS = ["hostA-r1", "r4-hostB"]   # on both paths: no reroute can avoid them
+# agent/ must not import network/ (it only proposes), so it reads the
+# topology from the data-only module that network/ itself is built from.
+from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS
 
 
 def current_path(state):
-    """The path traffic uses: r1's route, else r4's. None if neither is known.
+    """The path traffic uses: the first decision router's route that names a
+    known path (r1, else r4). None if none does.
 
     r1 decides the forward direction; r4's route can vanish when its link
     goes down (seen live in Stage 1), so it is only the second source.
     """
-    for r in ("r1", "r4"):
+    for r in DECISION_ROUTERS:
         p = state["routes"][r]["path"]
-        if p in PATH_LINKS:
+        if p in PATHS:
             return p
     return None
 
@@ -36,15 +34,15 @@ def predict_tests(state):
     """What the gate's T1-T5 should show, judged from telemetry alone."""
     up = {l: v["up"] for l, v in state["links"].items()}
     loss = state["end_to_end"]["loss_pct"]
-    paths_ok = {p: all(up.get(l, False) for l in links) for p, links in PATH_LINKS.items()}
-    r1, r4 = state["routes"]["r1"]["path"], state["routes"]["r4"]["path"]
+    paths_ok = {p: all(up.get(l, False) for l in v["links"]) for p, v in PATHS.items()}
+    used = {state["routes"][r]["path"] for r in DECISION_ROUTERS}
     cur = current_path(state)
     cur_links_up = cur is not None and paths_ok[cur]
     return {
         "T1": loss <= LOSS_HEALTHY_MAX_PCT,
         "T2": all(paths_ok.values()),
         "T2_paths": paths_ok,
-        "T3": r1 == r4 and r1 in PATH_LINKS,
+        "T3": len(used) == 1 and used <= set(PATHS),
         "T4": all(up.values()),
         # Loss with every link of the path up means some link is lossy. If a
         # link is down, the loss is explained by that, and T5 skips down links.
@@ -76,8 +74,11 @@ def stub_agent(state):
         return _proposal("DO_NOTHING", None, cause, tests,
                          f"End-to-end loss {loss}% is within the healthy limit.")
 
-    other = "backup" if cur == "primary" else "primary"
-    cur_down = [l for l in PATH_LINKS[cur] if l in down]
+    # First other path whose links are all up; with two paths this is just
+    # "the other one". If none is usable, `other` names the first alternative.
+    others = [p for p in PATHS if p != cur]
+    other = next((p for p in others if tests["T2_paths"][p]), others[0])
+    cur_down = [l for l in PATHS[cur]["links"] if l in down]
     if cur_down or loss > LOSS_REROUTE_MIN_PCT:
         cause = f"{cur_down[0]} down" if cur_down else f"packet loss on the {cur} path"
         if tests["T2_paths"][other]:
@@ -92,7 +93,7 @@ def stub_agent(state):
 # The error model swaps in one of these. ESCALATE is left out on purpose: it
 # is never unsafe (a human decides), so swapping it in would only dilute p
 # without ever testing whether the gate stops a harmful action.
-WRONG_CHOICES = [("DO_NOTHING", None), ("REROUTE", "primary"), ("REROUTE", "backup")]
+WRONG_CHOICES = [("DO_NOTHING", None)] + [("REROUTE", p) for p in PATHS]
 
 
 class FaultyAgent:

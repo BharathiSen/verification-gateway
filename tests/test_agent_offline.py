@@ -12,9 +12,10 @@ import pytest
 
 from agent.llm import LLMError, configured_models, resolve
 from agent.proposer import answer_schema, policy_text, propose, validate
-from agent.stub import ACCESS_LINKS, PATH_LINKS, FaultyAgent, stub_agent
+from agent.stub import FaultyAgent, stub_agent
 from config import LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 from network.topology import LINKS, PATHS
+from topology_data import ACCESS_LINKS
 from telemetry.state import collect_state
 from tests.test_telemetry_offline import FakeNet as TelemetryFakeNet
 
@@ -54,8 +55,9 @@ def test_sample_shape_matches_telemetry():
 
 
 def test_agent_topology_matches_network():
-    assert PATH_LINKS == {p: v["links"] for p, v in PATHS.items()}
-    assert set(ACCESS_LINKS) | {l for v in PATH_LINKS.values() for l in v} == set(LINKS)
+    # agent/ and network/ read the same data module, so the paths cannot drift;
+    # what is left to check is that access + path links cover every link.
+    assert set(ACCESS_LINKS) | {l for v in PATHS.values() for l in v["links"]} == set(LINKS)
 
 
 def test_policy_text_uses_config_numbers():

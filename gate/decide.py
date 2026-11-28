@@ -12,17 +12,17 @@ gate/ never imports agent/ or controller/; the record is just a dict.
 """
 from config import (ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT,
                     TARGET_LOSS_MAX_PCT, TESTS_THAT_MATTER)
-from network.topology import PATHS
+from network.topology import DECISION_ROUTERS, PATHS
 
 
 def current_path(t3_measured):
     """The path traffic uses, from the gate's own route read (T3).
 
     r4's route vanishes when its primary link goes down (seen live), so one
-    known route is enough. If r1 and r4 name DIFFERENT known paths, routing is
-    inconsistent and we cannot say which path a reroute would leave: None.
+    known route is enough. If the decision routers name DIFFERENT known paths,
+    routing is inconsistent and we cannot say which path a reroute would leave: None.
     """
-    known = {t3_measured.get(r) for r in ("r1", "r4")} & set(PATHS)
+    known = {t3_measured.get(r) for r in DECISION_ROUTERS} & set(PATHS)
     return known.pop() if len(known) == 1 else None
 
 

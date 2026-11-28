@@ -13,7 +13,7 @@ import time
 
 from config import LOSS_HEALTHY_MAX_PCT as LOSS_OK_PCT
 from network.probes import ping
-from network.topology import HOST_A_NET, HOST_B_IP, HOST_B_NET, LINKS, PATHS, link_intfs
+from network.topology import DECISION_ROUTERS, HOST_B_IP, LINKS, PATHS, link_intfs
 from telemetry.state import intf_up, route_path
 
 # "passed" in T1/T5 means loss at or below the healthy threshold from config.
@@ -43,7 +43,7 @@ def t1_end_to_end(net, count=10):
 
 
 def t2_per_hop(net, count=10):
-    """T2: is every hop of BOTH paths reachable? (reachability, not quality)
+    """T2: is every hop of EVERY path reachable? (reachability, not quality)
 
     Checking the path we are NOT on is the point: a reroute is only safe if
     the target path works before traffic is moved onto it.
@@ -57,21 +57,22 @@ def t2_per_hop(net, count=10):
             hops[link] = {"received": r["received"], "sent": r["sent"]}
         measured[path] = {"hops": hops, "ok": all(h["received"] > 0 for h in hops.values())}
     detail = ", ".join(f"{k}={'ok' if v['ok'] else 'BROKEN'}" for k, v in measured.items())
-    return _result("T2", "per-hop ping, both paths", all(v["ok"] for v in measured.values()),
+    return _result("T2", "per-hop ping, " + ("both paths" if len(PATHS) == 2 else "all paths"), all(v["ok"] for v in measured.values()),
                    measured, detail, t0)
 
 
 def t3_route(net):
-    """T3: which path do r1 and r4 actually use, and do they agree?
+    """T3: which path do the decision routers actually use, and do they all agree?
 
     If they disagree (or one has no route) traffic cannot make a round trip.
     """
     t0 = time.monotonic()
-    r1 = route_path(net["r1"].cmd(f"ip route show {HOST_B_NET}").strip(), "r1")
-    r4 = route_path(net["r4"].cmd(f"ip route show {HOST_A_NET}").strip(), "r4")
-    ok = r1 == r4 and r1 in PATHS
-    return _result("T3", "route check r1/r4", ok, {"r1": r1, "r4": r4},
-                   f"r1={r1} r4={r4}", t0)
+    used = {r: route_path(net[r].cmd(f"ip route show {dest}").strip(), r)
+            for r, dest in DECISION_ROUTERS.items()}
+    first = next(iter(used.values()))
+    ok = first in PATHS and all(p == first for p in used.values())
+    return _result("T3", "route check " + "/".join(used), ok, used,
+                   " ".join(f"{r}={p}" for r, p in used.items()), t0)
 
 
 def t4_link_state(net):

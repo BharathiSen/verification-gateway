@@ -16,8 +16,9 @@ import json
 import time
 
 from agent.llm import LLMError, call_llm, load_env, post_json, resolve
-from agent.stub import ACCESS_LINKS, PATH_LINKS, stub_agent
+from agent.stub import stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
+from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS
 
 TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
 FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "reasoning"}
@@ -26,18 +27,29 @@ FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "
 def policy_text():
     """The operator's runbook, with every number taken from config.py."""
     h, r, t = LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
-    p, b = PATH_LINKS["primary"], PATH_LINKS["backup"]
+    # Everything about the network is generated from topology_data, so a
+    # bigger topology changes the text without anyone editing it.
+    routers = list(DECISION_ROUTERS)
+    paths = " | ".join(f"{n}: {', '.join(v['links'])}" for n, v in PATHS.items())
+    names = list(PATHS)
+    other = "the other path" if len(names) == 2 else "another path"
+    path_enum = " | ".join(f'"{n}"' for n in names)
+    t2_schema = "{" + ", ".join(f'"{n}": bool' for n in names) + "}"
+    names_and = " and ".join(names) if len(names) == 2 else ", ".join(names)
+    access = " and ".join(ACCESS_LINKS)
+    chooser = " and ".join(routers)
+    route_keys = " and ".join(f"routes.{r}.path" for r in routers)
     return f"""You are a network operations agent. You only PROPOSE a fix; an independent
 gate re-tests the network with its own probes and may block your proposal.
 
-Topology: hostA - r1 - (primary: {p[0]}, {p[1]} | backup: {b[0]}, {b[1]}) - r4 - hostB.
-Access links {ACCESS_LINKS[0]} and {ACCESS_LINKS[1]} are on both paths. Only r1 and r4
-choose the path; routes.r1.path and routes.r4.path show it ("none" = route missing).
+Topology: hostA - {routers[0]} - ({paths}) - {routers[-1]} - hostB.
+Access links {access} are on both paths. Only {chooser}
+choose the path; {route_keys} show it ("none" = route missing).
 end_to_end.loss_pct is round-trip loss from hostA to hostB on the current path.
 
 Policy (loss in percent):
 - loss <= {h}: healthy -> DO_NOTHING.
-- a link of the current path is down, or loss > {r} -> REROUTE to the other path,
+- a link of the current path is down, or loss > {r} -> REROUTE to {other},
   but only if all its links are up; otherwise ESCALATE.
 - {h} < loss <= {r}: grey zone -> ESCALATE.
 - an access link is down, or you cannot explain the state -> ESCALATE.
@@ -48,19 +60,24 @@ Predict the gate's tests as they will look BEFORE any change (true = healthy):
 - T1: end-to-end ping hostA->hostB has loss <= {h}%.
 - T2: reachability only. A path is ok if every link on it answers at least 1 of
   10 pings; loss does NOT fail T2 (a lossy but reachable path is ok, loss is T5's
-  job), only a down or unreachable link does. T2_paths gives primary and backup
+  job), only a down or unreachable link does. T2_paths gives {names_and}
   separately; T2 is true only if both are true.
-- T3: r1 and r4 use the same, known path.
+- T3: {chooser} use the same, known path.
 - T4: every link is up.
 - T5: no link that is up has more than {h}% loss (down links are skipped).
 
 Answer with exactly one JSON object with these keys and no others:
 {{"action": "REROUTE" | "DO_NOTHING" | "ESCALATE",
- "target_path": "primary" | "backup" | null,   (non-null only for REROUTE)
+ "target_path": {path_enum} | null,   (non-null only for REROUTE)
  "suspected_cause": "<short text>",
  "expected_test_results": {{"T1": bool, "T2": bool, "T3": bool, "T4": bool, "T5": bool,
-                           "T2_paths": {{"primary": bool, "backup": bool}}}},
+                           "T2_paths": {t2_schema}}},
  "reasoning": "<one or two sentences>"}}"""
+
+
+def _t2_shape():
+    """'{primary: bool, backup: bool}' for the current paths (Python 3.8-safe)."""
+    return "{" + ", ".join(f"{p}: bool" for p in PATHS) + "}"
 
 
 def user_text(state):
@@ -89,8 +106,8 @@ def validate(text):
         errors.append(f"action {p['action']!r} not in {ACTIONS}")
     # Compare against a tuple, not the dict: `in dict` hashes the value, so a
     # list or object from the model would crash here instead of being rejected.
-    if p["action"] == "REROUTE" and p["target_path"] not in tuple(PATH_LINKS):
-        errors.append(f"REROUTE needs target_path primary|backup, got {p['target_path']!r}")
+    if p["action"] == "REROUTE" and p["target_path"] not in tuple(PATHS):
+        errors.append(f"REROUTE needs target_path {'|'.join(PATHS)}, got {p['target_path']!r}")
     if p["action"] != "REROUTE" and p["target_path"] is not None:
         errors.append(f"target_path must be null for {p['action']}")
     for key in ("suspected_cause", "reasoning"):
@@ -106,9 +123,9 @@ def _check_tests(t):
     # `is True/False` rather than truthiness: "yes" or 1 is not a prediction.
     errors = [f"{k} must be true or false" for k in TEST_IDS if not isinstance(t[k], bool)]
     paths = t["T2_paths"]
-    if not isinstance(paths, dict) or set(paths) != set(PATH_LINKS) or \
+    if not isinstance(paths, dict) or set(paths) != set(PATHS) or \
             not all(isinstance(v, bool) for v in paths.values()):
-        return errors + ["T2_paths must be {primary: bool, backup: bool}"]
+        return errors + [f"T2_paths must be {_t2_shape()}"]
     # An inconsistent T2 cannot be checked: which of the two did it mean?
     if isinstance(t["T2"], bool) and t["T2"] != all(paths.values()):
         errors.append("T2 contradicts T2_paths")
@@ -125,12 +142,12 @@ def answer_schema():
              "required": [*TEST_IDS, "T2_paths"],
              "properties": {**{t: b for t in TEST_IDS},
                             "T2_paths": {"type": "object", "additionalProperties": False,
-                                         "required": list(PATH_LINKS),
-                                         "properties": {p: b for p in PATH_LINKS}}}}
+                                         "required": list(PATHS),
+                                         "properties": {p: b for p in PATHS}}}}
     return {"type": "object", "additionalProperties": False, "required": sorted(FIELDS),
             "properties": {
                 "action": {"type": "string", "enum": list(ACTIONS)},
-                "target_path": {"anyOf": [{"type": "string", "enum": list(PATH_LINKS)},
+                "target_path": {"anyOf": [{"type": "string", "enum": list(PATHS)},
                                           {"type": "null"}]},
                 "suspected_cause": {"type": "string"},
                 "expected_test_results": tests,
