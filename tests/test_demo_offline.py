@@ -29,6 +29,9 @@ class DemoNode(FakeNode):
             # link down cuts hostA off whatever the routes say.
             parts = command.split()
             return ping_out(int(parts[parts.index("-c") + 1]), 0)
+        if command.startswith("ip neigh flush"):         # reset_all: empty ARP caches
+            n.flushed.append((self.name, command.split()[-1]))
+            return ""
         if command.startswith("ip route del"):           # reset_all, before reinstalling
             if self.name in n.routes:
                 n.routes[self.name] = "none"
@@ -45,6 +48,10 @@ class DemoNode(FakeNode):
 
 
 class DemoNet(FakeNet):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.flushed = []
+
     def __getitem__(self, name):
         return DemoNode(self, name)
 
@@ -253,6 +260,15 @@ def test_verdict_agent_escalate_and_invalid():
     v = demo.verdict(False, rec, {"decision": "ESCALATE"}, ctl, False)
     assert not v["agent_correct"]
     assert v["outcome"] == "agent escalated to a human (invalid answer)"
+
+
+def test_reset_flushes_every_neighbour_cache():
+    # Every scenario starts with the same (empty) ARP caches on both ends of
+    # every link, whatever ran before (Stage 12: T2 depended on it).
+    from network.topology import link_intfs, reset_all
+    net = DemoNet()
+    reset_all(net)
+    assert sorted(net.flushed) == sorted(x for l in LINKS for x in link_intfs(l))
 
 
 def test_demo_never_changes_routes_itself():

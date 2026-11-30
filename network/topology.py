@@ -118,12 +118,17 @@ def reset_all(net):
     kept the previous scenario's reroute (seen live on mesh8 in Stage 12: r5
     was "none" in H0 but "p2" after S1), so a scenario's telemetry and path
     resolution depended on which scenario ran before it.
+    Neighbour (ARP) caches are flushed for the same reason: a link taken down
+    loses its entries and one left up keeps them, so whether the gate's first
+    probe on a lossy link had to resolve an address first depended on the
+    previous scenario (seen live in Stage 12: T2 0/10 on a 30% link after N2).
     """
     for link in LINKS:
         a, _, b, _ = LINKS[link]
         net.configLinkStatus(a, b, "up")
         for node, ifname in link_intfs(link):
             net[node].cmd(f"tc qdisc del dev {ifname} root 2>/dev/null")
+            net[node].cmd(f"ip neigh flush dev {ifname}")
     for r, dests in DECISION_ROUTERS.items():
         for d in dests:
             net[r].cmd(f"ip route del {d} 2>/dev/null")

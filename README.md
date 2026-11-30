@@ -56,7 +56,7 @@ The gate's tests:
 | Test | What it measures |
 |---|---|
 | T1 | End-to-end hostA → hostB loss |
-| T2 | Reachability of each path, hop by hop (≥1 of 10 pings answered); primary and backup reported separately |
+| T2 | Reachability of each path, hop by hop (≥1 of 10 pings answered; a hop with 0/10 is pinged once more, because an unresolved ARP entry on a lossy link can swallow the whole first probe); every path reported separately |
 | T3 | r1 and r4 route to the same path |
 | T4 | All links up |
 | T5 | Per-link quality: 50 pings, ≤5% loss; skips links that are down (that is T4's job) |

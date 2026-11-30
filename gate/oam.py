@@ -48,6 +48,14 @@ def t2_per_hop(net, count=10):
 
     Checking the path we are NOT on is the point: a reroute is only safe if
     the target path works before traffic is moved onto it.
+
+    A hop with 0 replies is pinged once more before it counts as broken. Why:
+    with an empty neighbour (ARP) cache the first probe must resolve the far
+    end's address over the same link; on a lossy link that request can be lost,
+    the kernel retries only after ~1 s, and the 10 pings are over by then
+    (measured live, Stage 12: 3/20 cold probes got 0/10 on a 30% link, 0/20
+    warm). The retry finds the address resolved. A really down link fails both.
+    `retried` and the first count stay in the result, so the retry is visible.
     """
     t0 = time.monotonic()
     measured = {}
@@ -55,7 +63,11 @@ def t2_per_hop(net, count=10):
         hops = {}
         for link in p["links"]:
             r = _hop_ping(net, link, count, 0.05)
-            hops[link] = {"received": r["received"], "sent": r["sent"]}
+            first = r["received"]
+            if first == 0:
+                r = _hop_ping(net, link, count, 0.05)
+            hops[link] = {"received": r["received"], "sent": r["sent"],
+                          "retried": first == 0, "first_received": first}
         measured[path] = {"hops": hops, "ok": all(h["received"] > 0 for h in hops.values())}
     detail = ", ".join(f"{k}={'ok' if v['ok'] else 'BROKEN'}" for k, v in measured.items())
     return _result("T2", "per-hop ping, " + ("both paths" if len(PATHS) == 2 else "all paths"), all(v["ok"] for v in measured.values()),
