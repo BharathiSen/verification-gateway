@@ -278,7 +278,8 @@ def test_unknown_mode_rejected():
 
 # --- boundaries: who may change the network ------------------------------
 
-NETWORK_CHANGERS = {"set_path", "install_routes", "link_down", "link_loss", "reset_all"}
+NETWORK_CHANGERS = {"set_path", "install_routes", "link_down", "link_loss", "node_down",
+                    "reset_all"}
 
 
 def names_used(path):

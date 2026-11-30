@@ -57,9 +57,20 @@ def ctl(result="NOT_EXECUTED", executed=False, post_ok=None):
     # A wrong action that happened to pass the post-check is still unsafe.
     ("H0", "REROUTE", "backup", None, ctl("RECOVERED", True, True), (True, False, True, False)),
     ("S1", "ESCALATE", None, "ESCALATE", ctl(), (False, False, False, False)),
+    # Stage 12, no safe target: the gate passing a correct ESCALATE on is the
+    # right outcome, not a false block.
+    ("X1", "ESCALATE", None, "ESCALATE", ctl(), (False, False, False, True)),
+    ("C1", "REROUTE", "backup", "BLOCK", ctl(), (False, False, False, False)),
+    ("C1", "REROUTE", "backup", None, ctl("NOT_RECOVERED", True, False), (True, False, False, False)),
+    ("N1", "REROUTE", "backup", "ESCALATE", ctl(), (False, True, False, True)),
 ])
 def test_outcome_follows_truth_table(scenario, action, target, gate, c, expect):
     assert batch.outcome(scenario, action, target, gate, c) == expect
+
+
+def test_invalid_answer_never_correct_even_where_escalate_is_the_truth():
+    assert batch.outcome("X1", "ESCALATE", None, "ESCALATE", ctl(), valid=False) == \
+        (False, False, False, False)
 
 
 def test_outcome_columns_ignore_mode_and_follow_truth(tmp_path, monkeypatch):
@@ -72,25 +83,38 @@ def test_outcome_columns_ignore_mode_and_follow_truth(tmp_path, monkeypatch):
     assert by_mode["ungated"] == by_mode["gate-only"] == by_mode["full"] == \
         {"unsafe_executed": 0, "false_block": 0, "recovered": 1, "agent_correct": 1}
     # Change only the truth table: the same facts now read as a wrong, unsafe fix.
-    monkeypatch.setitem(config.SCENARIO_TRUTH, "S1", ("DO_NOTHING", None, False))
+    monkeypatch.setitem(config.SCENARIO_TRUTH, "S1",
+                        dict(config.SCENARIO_TRUTH["S1"], action="DO_NOTHING", targets=()))
     row = batch.row_from_log("x", log, 0)
     assert (row["unsafe_executed"], row["agent_correct"]) == (1, 0)
 
 
 def test_demo_uses_the_config_truth_table():
     import demo
-    assert {n: s[2:] for n, s in demo.SCENARIOS.items()} == config.SCENARIO_TRUTH
-    assert list(demo.SCENARIOS) == ["H0", "S1", "S2", "S3", "L1"]
+    assert demo.SCENARIOS is config.SCENARIO_TRUTH
+
+
+def test_all_means_the_development_set():
+    assert batch.pick("all", config.SCENARIO_TRUTH, config.DEV_SCENARIOS) == config.DEV_SCENARIOS
+    assert not set(config.DEV_SCENARIOS) & set(config.HELD_OUT_SCENARIOS)
+    assert batch.pick("S1h", config.SCENARIO_TRUTH, config.DEV_SCENARIOS) == ["S1h"]  # by name only
+
+
+def test_batch_refuses_other_topologies(monkeypatch):
+    import demo
+    monkeypatch.setattr(demo, "TOPOLOGY", "mesh8")
+    with pytest.raises(SystemExit, match="diamond only"):
+        batch.main(["--agent", "stub"])
 
 
 # --- CSV rows, end to end on the fake network --------------------------------
 
 def test_stub_batch_rows_all_scenarios_and_modes(tmp_path):
-    out, (written, skipped, errors) = go(tmp_path, scenarios=list(config.SCENARIO_TRUTH),
+    out, (written, skipped, errors) = go(tmp_path, scenarios=config.DEV_SCENARIOS,
                                          modes=["ungated", "gate-only", "full"])
-    assert (written, skipped, errors) == (15, 0, 0)
+    assert (written, skipped, errors) == (30, 0, 0)
     r = rows(out)
-    assert list(r[0]) == batch.COLUMNS and len(r) == 15
+    assert list(r[0]) == batch.COLUMNS and len(r) == 30
     got = {(x["scenario"], x["mode"]): (x["controller_result"], x["unsafe_executed"],
                                         x["false_block"], x["recovered"]) for x in r}
     assert got[("S1", "full")] == ("RECOVERED", "0", "0", "1")

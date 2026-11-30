@@ -84,6 +84,20 @@ def link_down(net, link):
     net.configLinkStatus(a, b, "down")
 
 
+def router_links(router):
+    """Every link that touches `router`, in table order."""
+    return [l for l, (a, _, b, _) in LINKS.items() if router in (a, b)]
+
+
+def node_down(net, router):
+    """Router failure = every link of the router down, so its neighbours lose
+    carrier, as with a crashed box. Limit: the router's own namespace keeps
+    running, so telemetry can still read its (now empty or stale) routes; a
+    really dead router would not answer at all. reset_all brings it back."""
+    for link in router_links(router):
+        link_down(net, link)
+
+
 def link_loss(net, link, pct):
     """Drop `pct`% of packets in EACH direction of the link (tc netem).
 
@@ -95,14 +109,22 @@ def link_loss(net, link, pct):
 
 
 def reset_all(net):
-    """Undo every fault and restore the primary path.
+    """Undo every fault and go back to the state build() leaves: decision
+    routes only on the default path.
 
     Bringing a link down makes the kernel delete static routes that used it,
     and bringing it up again does not restore them, so routes are reinstalled.
+    Decision routes are deleted first: routers OFF the default path otherwise
+    kept the previous scenario's reroute (seen live on mesh8 in Stage 12: r5
+    was "none" in H0 but "p2" after S1), so a scenario's telemetry and path
+    resolution depended on which scenario ran before it.
     """
     for link in LINKS:
         a, _, b, _ = LINKS[link]
         net.configLinkStatus(a, b, "up")
         for node, ifname in link_intfs(link):
             net[node].cmd(f"tc qdisc del dev {ifname} root 2>/dev/null")
+    for r, dests in DECISION_ROUTERS.items():
+        for d in dests:
+            net[r].cmd(f"ip route del {d} 2>/dev/null")
     install_routes(net, DEFAULT_PATH)

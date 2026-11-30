@@ -208,28 +208,37 @@ def test_resolve_path_ignores_stale_routers_and_ambiguous_labels():
 LIVE_FAKE = r'''
 import json
 from gate.oam import t3_route
-from network.topology import FIXED_ROUTES, NODES, PATHS, ROUTERS, set_path
+from network.topology import FIXED_ROUTES, NODES, PATHS, ROUTERS, reset_all, set_path
 from telemetry.state import read_links_routes
-from topology_data import NAME, resolve_path
+from topology_data import DEFAULT_PATH, NAME, path_decision_routers, resolve_path
 
 class Node:
     def __init__(self): self.routes = {}
     def cmd(self, c):
         if c.startswith("ip route replace"):
             _, _, _, dest, _, via = c.split(); self.routes[dest] = via; return ""
+        if c.startswith("ip route del"):
+            self.routes.pop(c.split()[3], None); return ""
         if c.startswith("ip route show"):
             dest = c.split()[-1]; v = self.routes.get(dest)
             return f"{dest} via {v} dev x\n" if v else ""
         return "x UP <BROADCAST,MULTICAST,UP,LOWER_UP>"
-net = {n: Node() for n in NODES}
+class Net(dict):
+    def configLinkStatus(self, a, b, status): pass
+net = Net({n: Node() for n in NODES})
 for r in ROUTERS:
     for line in FIXED_ROUTES.get(r, []):
         net[r].cmd("ip route replace " + line)
-out = {"name": NAME, "paths": {}}
+out = {"name": NAME, "paths": {}, "after_reset": {}}
 for p in list(PATHS) + list(PATHS)[::-1]:
     set_path(net, p)
     labels = {r: v["path"] for r, v in read_links_routes(net)["routes"].items()}
     out["paths"].setdefault(p, []).append([resolve_path(labels, strict=True), t3_route(net)["passed"]])
+    # reset_all after every path must give the same start state (no stale routes).
+    reset_all(net)
+    labels = {r: v["path"] for r, v in read_links_routes(net)["routes"].items()}
+    out["after_reset"][p] = labels
+out["default"], out["on_default"] = DEFAULT_PATH, path_decision_routers(DEFAULT_PATH)
 print(json.dumps(out))
 '''
 
@@ -246,6 +255,15 @@ def test_real_code_reads_the_path_it_installed(name):
     assert out["name"] == name
     for path, runs in out["paths"].items():
         assert all(run == [path, True] for run in runs), (path, runs)
+    # Stage 12: after reset_all, whatever ran before, off-default routers have no
+    # decision route and the default path's routers name it (= the state build() leaves).
+    states = list(out["after_reset"].values())
+    assert all(s == states[0] for s in states), states
+    for r, label in states[0].items():
+        if r in out["on_default"]:
+            assert out["default"] in label.split("+"), (r, label)
+        else:
+            assert label == "none", (r, label)
 
 
 def test_unknown_topology_name_is_an_error():
