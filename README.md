@@ -61,6 +61,21 @@ The gate's tests:
 | T4 | All links up |
 | T5 | Per-link quality: 50 pings, ≤5% loss; skips links that are down (that is T4's job) |
 
+Baseline gates (Stage 13), for comparison with the full gate on the same scenarios
+(`--gate`):
+
+| Gate | Tests it reads | Decision |
+|---|---|---|
+| `full` (default) | T1–T5 with ping | VeriFix rules (`gate/decide.py: decide`) |
+| `t1` | T1 only | REROUTE allowed when end-to-end loss > 10%, blocked at ≤ 5%, escalated in between; the target path is never checked. Only a wrong T1 prediction can block (DO_NOTHING) |
+| `udp` | T1–T5, with T1, T2 and T5 sent as UDP echo instead of ping | the full rules, unchanged |
+
+The UDP probe is `network/udp_echo.py` (Python standard library, no installs). The udp gate
+starts an echo responder (port 7) on every node for the length of one gate run and stops
+it afterwards. The probe sends the same number of 56-byte datagrams at the same interval
+as ping and counts round-trip replies, so its loss numbers compare directly with ping's.
+A baseline gate needs mode `gate-only` or `full` (in `ungated` no gate runs).
+
 Boundaries are checked by offline tests (AST): `agent/` never imports `network/`,
 `telemetry/`, `gate/` or `controller/`; only `controller/executor.py` calls `set_path`.
 
@@ -149,7 +164,7 @@ or inside WSL: `cd /mnt/c/Users/Admin/Projects/verification-gateway && sudo pyth
 
 ```
 python3 demo.py [--scenario <name>|all|held-out] [--agent llm|stub|faulty]
-                [--mode full|gate-only|ungated] [--inject-during-gap]
+                [--mode full|gate-only|ungated] [--gate full|t1|udp] [--inject-during-gap]
                 [--p 0.3] [--seed 0]
 ```
 
@@ -158,6 +173,7 @@ python3 demo.py [--scenario <name>|all|held-out] [--agent llm|stub|faulty]
 | `--scenario` | `all` | One scenario by name; `all` = the 10 development scenarios; `held-out` = final evaluation only |
 | `--agent` | `llm` | `llm` = Claude (run label `llm-claude`); `stub` = the rule-based agent; `faulty` = the stub with an error model |
 | `--mode` | `full` | `full` = gate + controller re-check; `gate-only` = no re-check; `ungated` = no gate and no re-check |
+| `--gate` | `full` | `full` = T1–T5; baselines `t1` (end-to-end ping only) and `udp` (UDP echo probes) |
 | `--inject-during-gap` | off | Also take S3's gap links down after the gate, before the controller (diamond: r3-r4; S3 always does this) |
 | `--p` | `0.3` | Faulty agent: probability of swapping in a wrong allowed action |
 | `--seed` | `0` | Faulty agent: random seed (same seed, same errors) |
@@ -169,11 +185,12 @@ python3 demo.py --scenario S1 --agent llm        # needs ANTHROPIC_API_KEY; not 
 python3 demo.py --scenario all --agent stub --mode gate-only
 python3 demo.py --scenario S2 --agent faulty --p 1 --seed 0 --mode ungated
 python3 demo.py --scenario L1 --inject-during-gap
+python3 demo.py --scenario all --agent stub --gate t1
 ```
 
 Each run prints `[FAULT] [TELEMETRY] [AGENT] [GATE] [GAP] [CONTROLLER] [RESULT] [LOG]`
 blocks with timings and writes `runs/<UTC time>_<topology>_<scenario>_<agent>_<mode>.json`
-(before Stage 12: without `<topology>`) with the topology, the injected faults, the
+(before Stage 12: without `<topology>`; baseline gates add `_gate-t1` or `_gate-udp`) with the topology, the injected faults, the
 snapshot, the full agent record (raw answer, requested and API-reported model, input and
 output tokens (output includes thinking), stop reason, thinking effort, every
 attempt, fallback, injected error), every gate measurement and the decision, the
@@ -322,13 +339,15 @@ not results; measured results per mode come from the batch runner.
 python3 batch.py --agent stub --repeats 10 --out runs/my_batch.csv
 python3 batch.py --agent llm --repeats 10 --pause 2 --out runs/claude_batch.csv
 python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1,S2 --modes full,ungated
+python3 batch.py --agent faulty --p 1 --gate t1 --modes gate-only,full --out runs/t1.csv
 ```
 
 One CSV row per run. Claude giving no answer gives an error row (`error` = `http_4xx`,
 `refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The last four
 columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
 response and are empty for stub and faulty rows; `model` is the model id the API
-reported. If the `--out` file already exists with an older header (for example
+reported. The last column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
+in ungated mode); it is also part of `run_id`. If the `--out` file already exists with an older header (for example
 `runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
 `--out` file.
 
@@ -363,6 +382,11 @@ reported. If the `--out` file already exists with an older header (for example
   they are kept as history and cannot be reproduced with this version.
 - **Access links are not handled.** Faults on hostA-r1 or r4-hostB cannot be fixed by a
   reroute; the agent policy escalates them and the gate has no rule for them.
+- **Rollback can make a dead network no better, or a lossy one worse.** After a failed
+  post-check the controller rolls back to the previous path even if that path has a link
+  down; the kernel then refuses part of the routes. Seen live only under the T1-only
+  baseline gate (C1: loss 52% on the wrong target, 100% after the rollback, on every
+  topology); the full gate blocks that action before it runs. Kept on purpose and reported.
 - **Loss changes between gate and controller are not re-checked.** The re-check compares
   links and routes only; a loss change in that gap is seen only by the post-check.
 - **One topology, two paths, static routes.** No dynamic routing, so results say nothing

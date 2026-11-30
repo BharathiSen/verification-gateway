@@ -142,3 +142,57 @@ def decide(record, results):
         return dict(out, decision="BLOCK", reason="prediction wrong on a test that matters: "
                     + ", ".join(out["blocking"]) + f" (rules alone: {rule}, {why})")
     return dict(out, decision=rule, reason=why)
+
+
+def decide_t1_only(record, results):
+    """Baseline gate (Stage 13): the same rule order as decide(), but T1 (the
+    end-to-end ping) is the only measurement it has.
+
+    REROUTE is allowed whenever end-to-end loss says something is wrong: it
+    cannot see whether the target path works, or which path is current. That
+    blindness is what this baseline measures. The prediction check is the
+    fixed table restricted to T1 (only a DO_NOTHING can be blocked by it), so
+    the difference from the full gate is the missing tests, nothing else.
+    Alternative: no prediction check at all: then the comparison would mix
+    "fewer tests" with "no predictions".
+    """
+    t1 = {r["id"]: r for r in results}["T1"]
+    p = record["proposal"]
+    action, target = p.get("action"), p.get("target_path")
+    out = {"action": action, "target_path": target, "current_path": None,
+           "mismatches": [], "blocking": [], "warnings": []}
+    if not record["valid"]:
+        return dict(out, decision="ESCALATE",
+                    reason="invalid proposal: " + "; ".join(record["errors"]))
+    if action not in ACTIONS or (action == "REROUTE" and target not in tuple(PATHS)):
+        return dict(out, decision="BLOCK", reason=f"action {action!r}/{target!r} not allowed")
+    if p["expected_test_results"]["T1"] != t1["passed"]:
+        m = _mismatch("T1", p["expected_test_results"]["T1"], t1["passed"],
+                      "T1" in TESTS_THAT_MATTER[action])
+        out["mismatches"] = [m]
+        out["blocking" if m["blocking"] else "warnings"] = ["T1"]
+    if action == "ESCALATE":
+        return dict(out, decision="ESCALATE", reason="agent escalated: " + p["reasoning"])
+    loss = t1["measured"]["loss_pct"]
+    if action == "DO_NOTHING":
+        rule, why = ("ALLOW", f"healthy: {t1['detail']}") if t1["passed"] else \
+            ("ESCALATE", f"agent says do nothing, but T1: {t1['detail']}")
+    elif loss > LOSS_REROUTE_MIN_PCT:
+        rule, why = "ALLOW", f"end-to-end loss {loss}% > {LOSS_REROUTE_MIN_PCT}% (T1); " \
+                             f"target {target} not checked (T1-only gate)"
+    elif loss > LOSS_HEALTHY_MAX_PCT:
+        rule, why = "ESCALATE", f"grey zone: end-to-end loss {loss}% is between " \
+                                f"{LOSS_HEALTHY_MAX_PCT}% and {LOSS_REROUTE_MIN_PCT}%"
+    else:
+        rule, why = "BLOCK", f"end-to-end loss {loss}% (T1): nothing to fix"
+    if rule == "BLOCK":
+        return dict(out, decision="BLOCK", reason=why)
+    if out["blocking"]:
+        return dict(out, decision="BLOCK", reason="prediction wrong on a test that matters: "
+                    f"T1 (rules alone: {rule}, {why})")
+    return dict(out, decision=rule, reason=why)
+
+
+# Which decision function each gate (gate.oam.GATES) uses. The udp gate keeps
+# the full rules: only its probes differ.
+DECIDERS = {"full": decide, "udp": decide, "t1": decide_t1_only}

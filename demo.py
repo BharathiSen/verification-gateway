@@ -4,6 +4,7 @@
     python3 demo.py --scenario all --agent stub --mode gate-only
     python3 demo.py --scenario S2 --agent faulty --p 1 --seed 0
     python3 demo.py --scenario L1 --inject-during-gap
+    python3 demo.py --scenario all --agent stub --gate t1      # baseline gate (Stage 13)
 
 Per scenario: reset -> inject fault -> telemetry snapshot -> agent proposes ->
 gate tests + decision -> (optional fault in the gap) -> controller -> verdict.
@@ -31,8 +32,8 @@ from agent.proposer import propose
 from agent.stub import FaultyAgent
 from config import DEV_SCENARIOS, HELD_OUT_SCENARIOS, SCENARIO_TRUTH
 from controller.executor import MODES, act
-from gate.decide import decide
-from gate.oam import run_all
+from gate.decide import DECIDERS
+from gate.oam import GATES, run_gate
 from network.topology import link_down, link_loss, node_down, reset_all, router_links
 from telemetry.state import collect_state, take_snapshot
 from topology_data import NAME as TOPOLOGY
@@ -169,7 +170,18 @@ def show_controller(ctl):
     print(f"[CONTROLLER] {ctl['result']} ({ctl['controller_ms']} ms): {ctl['reason']}")
 
 
-def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, meta=None):
+def check_gate(gate, mode):
+    """A baseline gate in ungated mode would be an ungated run with a wrong
+    label (no gate runs there), so the combination is refused."""
+    if gate not in GATES:
+        raise ValueError(f"unknown gate {gate!r}; choose from {GATES}")
+    if gate != "full" and mode == "ungated":
+        raise ValueError(f"gate {gate!r} needs mode gate-only or full (ungated runs no gate)")
+
+
+def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, meta=None,
+                 gate_variant="full"):
+    check_gate(gate_variant, mode)
     truth = SCENARIOS[name]
     fault = describe(truth["faults"])
     gap_links = truth["gap"] or (GAP_LINKS if gap else [])
@@ -177,7 +189,8 @@ def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, me
     t0 = time.monotonic()
     reset_all(net)
     inject(net, truth["faults"])
-    print(f"\n=== {name} on {TOPOLOGY}  agent={label} mode={mode}")
+    print(f"\n=== {name} on {TOPOLOGY}  agent={label} mode={mode} "
+          f"gate={'none' if mode == 'ungated' else gate_variant}")
     print(f"[FAULT] {fault}"
           + (f"; {', '.join(gap_links)} down after the gate" if gap_links else "")
           + f"  (correct: {fmt_truth(truth)})")
@@ -197,8 +210,8 @@ def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, me
         print("[GATE] skipped (ungated)")
     else:
         g0 = time.monotonic()
-        results = run_all(net)
-        gate = decide(record, results)
+        results = run_gate(net, gate_variant)
+        gate = DECIDERS[gate_variant](record, results)
         gate_ms = round((time.monotonic() - g0) * 1000)
         for t in results:
             print(f"        {t['id']} {'pass' if t['passed'] else 'FAIL':<4} {t['detail']}")
@@ -232,13 +245,17 @@ def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, me
            "mode": mode, "agent": label,
            **(meta or {}), "started_at": started.isoformat(timespec="milliseconds"),
            "snapshot": snap, "record": record,
-           "gate": {"results": results, "decision": gate, "ms": gate_ms},
+           # variant: which gate decided ("none" in ungated mode, where none ran).
+           "gate": {"variant": "none" if mode == "ungated" else gate_variant,
+                    "results": results, "decision": gate, "ms": gate_ms},
            "controller": ctl, "verdict": v,
            "timings_ms": {"telemetry": state["collect_ms"], "agent": record["agent_ms"],
                           "gate": gate_ms, "controller": ctl["controller_ms"],
                           "total": total_ms}}
     runs_dir.mkdir(exist_ok=True)
-    path = runs_dir / f"{started:%Y%m%dT%H%M%SZ}_{TOPOLOGY}_{name}_{label}_{mode}.json"
+    # Baselines get a suffix; full-gate names stay as before Stage 13.
+    suffix = "" if gate_variant == "full" else f"_gate-{gate_variant}"
+    path = runs_dir / f"{started:%Y%m%dT%H%M%SZ}_{TOPOLOGY}_{name}_{label}_{mode}{suffix}.json"
     path.write_text(json.dumps(log, indent=1), encoding="utf-8")
     print(f"[LOG] {path.name}")
     return log
@@ -252,9 +269,16 @@ def main(argv=None):
     ap.add_argument("--p", type=float, default=0.3, help="faulty agent error probability")
     ap.add_argument("--seed", type=int, default=0, help="faulty agent random seed")
     ap.add_argument("--mode", default="full", choices=MODES)
+    ap.add_argument("--gate", default="full", choices=GATES,
+                    help="full = T1-T5 (VeriFix); baselines: t1 = end-to-end ping only, "
+                         "udp = T1-T5 with UDP echo probes instead of ping")
     ap.add_argument("--inject-during-gap", action="store_true",
                     help=f"also take {', '.join(GAP_LINKS)} down between the gate and the controller")
     args = ap.parse_args(argv)
+    try:
+        check_gate(args.gate, args.mode)
+    except ValueError as e:
+        ap.error(str(e))
 
     agent, label = make_agent(args.agent, args.p, args.seed)
     meta = {"p": args.p if args.agent == "faulty" else None,
@@ -271,12 +295,13 @@ def main(argv=None):
     try:
         for name in names:
             logs.append(run_scenario(net, name, agent, label, args.mode,
-                                     args.inject_during_gap, meta=meta))
+                                     args.inject_during_gap, meta=meta,
+                                     gate_variant=args.gate))
         reset_all(net)
     finally:
         net.stop()
 
-    print("\n=== summary")
+    print(f"\n=== summary (gate {args.gate})")
     for log in logs:
         p, g = log["record"]["proposal"], log["gate"]["decision"]
         print(f"{log['scenario']}: {fmt(p['action'], p['target_path'])} by "

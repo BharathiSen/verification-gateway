@@ -134,7 +134,9 @@ def test_stub_batch_rows_all_scenarios_and_modes(tmp_path):
 def test_run_id_deterministic_and_complete():
     a = batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4)
     assert a == batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4)
-    assert a == "S1|full|faulty|-|p=0.3|seed=0|r=4"
+    assert a == "S1|full|faulty|-|p=0.3|seed=0|r=4|gate=full"
+    # Stage 13: the gate is part of the id, so a baseline row never resumes a full-gate row.
+    assert batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4, "t1") != a
     assert len({batch.run_id("S1", "full", "llm", m, None, None, r)
                 for m in ("claude-haiku-5-5", "claude-sonnet-5-5") for r in range(3)}) == 6
 
@@ -165,9 +167,9 @@ def test_header_mismatch_refused(tmp_path):
 
 
 def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
-    new = ["input_tokens", "output_tokens", "stop_reason", "effort"]
-    assert batch.COLUMNS[-4:] == new                      # appended, nothing reordered
-    old = batch.COLUMNS[:-4]                              # the Stage 9 header
+    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate"]
+    assert batch.COLUMNS[-5:] == new                      # appended, nothing reordered
+    old = batch.COLUMNS[:-5]                              # the Stage 9 header
     old_file = tmp_path / "b.csv"
     old_text = ",".join(old) + "\nS1|full|stub|-|p=-|seed=-|r=0," + "," * (len(old) - 2) + "\n"
     old_file.write_text(old_text, encoding="utf-8")
@@ -330,3 +332,26 @@ def test_batch_never_changes_the_network_itself():
     used = names_used(ROOT / "batch.py")
     assert not used & {"set_path", "install_routes", "link_down", "link_loss", "act"}
     assert "run_scenario" in used
+
+
+# ---------------------------------------------------------------- Stage 13
+def test_gate_column_and_run_id(tmp_path):
+    out, (written, _, errors) = go(tmp_path, scenarios=("S1", "C1"), modes=("gate-only", "full"),
+                                   gate="t1")
+    rs = rows(out)
+    assert written == 4 and errors == 0
+    assert {r["gate"] for r in rs} == {"t1"} and all(r["run_id"].endswith("|gate=t1") for r in rs)
+    c1 = [r for r in rs if r["scenario"] == "C1"]
+    # T1-only lets the wrong reroute through; the post-check fails: unsafe executed.
+    assert {(r["gate_decision"], r["unsafe_executed"]) for r in c1} == {("ALLOW", "1")}
+
+
+def test_ungated_rows_say_no_gate_ran(tmp_path):
+    out, _ = go(tmp_path, modes=("ungated",))
+    assert [r["gate"] for r in rows(out)] == ["none"]
+
+
+def test_baseline_gate_with_ungated_refused_before_any_run(tmp_path):
+    with pytest.raises(ValueError, match="ungated"):
+        go(tmp_path, modes=("full", "ungated"), gate="udp")
+    assert not (tmp_path / "b.csv").exists()

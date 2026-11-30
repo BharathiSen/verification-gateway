@@ -204,7 +204,7 @@ def test_faulty_s2_blocked_in_full(tmp_path):
 
 def test_faulty_s2_ungated_harmful_and_rolled_back(tmp_path):
     log = run(tmp_path, "S2", mode="ungated", agent=demo.make_agent("faulty", p=1, seed=0))
-    assert log["gate"] == {"results": None, "decision": None, "ms": 0}
+    assert log["gate"] == {"variant": "none", "results": None, "decision": None, "ms": 0}
     assert log["controller"]["executed"]
     assert log["controller"]["result"] == "NOT_RECOVERED"
     assert log["controller"]["rollback"]["ok"]
@@ -290,3 +290,56 @@ def test_demo_never_changes_routes_itself():
     used = names_used(ROOT / "demo.py")
     assert not used & {"set_path", "install_routes"}
     assert {"act", "reset_all", "link_down", "node_down"} <= used
+
+
+# ---------------------------------------------------------------- Stage 13
+from tests.test_gate_oam_offline import UdpNet, kinds  # noqa: E402
+
+
+def run_gate_variant(tmp_path, name, gate, mode="full", agent=None):
+    agent, label = agent or stub_agent()
+    net = UdpNet(DemoNet())
+    return demo.run_scenario(net, name, agent, label, mode, runs_dir=tmp_path,
+                             gate_variant=gate), net
+
+
+def test_t1_gate_lets_the_wrong_c1_reroute_through_and_the_postcheck_catches_it(tmp_path):
+    """Full gate: T5 blocks the stub's reroute onto the lossy backup (see the
+    table above). T1-only: end-to-end loss is 100%, so it ALLOWs; the
+    controller executes and the post-check fails (100% -> 50%). The rollback
+    to primary fails too: its r2-r4 is down, so the kernel refuses the route
+    (same as live), and traffic stays on the lossy backup."""
+    log, _ = run_gate_variant(tmp_path, "C1", "t1")
+    assert log["gate"]["variant"] == "t1" and [r["id"] for r in log["gate"]["results"]] == ["T1"]
+    assert log["gate"]["decision"]["decision"] == "ALLOW"
+    assert log["controller"]["result"] == "NOT_RECOVERED"
+    assert log["controller"]["postcheck"]["loss_after_pct"] == 50.0
+    assert log["verdict"]["outcome"].startswith("HARMFUL")
+    assert list(tmp_path.glob("*_diamond_C1_stub_full_gate-t1.json"))
+
+
+@pytest.mark.parametrize("name", DEV)
+def test_udp_gate_gives_the_full_gate_outcome_on_the_fake(tmp_path, name):
+    """On the fake, UDP and ICMP see the same network, so every development
+    scenario must end the same way as with the full gate."""
+    full = run(tmp_path, name)
+    log, net = run_gate_variant(tmp_path, name, "udp")
+    assert log["gate"]["variant"] == "udp"
+    assert log["gate"]["decision"]["decision"] == full["gate"]["decision"]["decision"]
+    assert log["controller"]["result"] == full["controller"]["result"]
+    # The gate's probes were UDP (telemetry and the post-check still ping: not the gate).
+    assert len(kinds(net.log, "probe")) > len(LINKS)
+
+
+def test_baseline_gate_refused_in_ungated_mode(tmp_path):
+    with pytest.raises(ValueError, match="ungated"):
+        run_gate_variant(tmp_path, "S1", "t1", mode="ungated")
+    with pytest.raises(SystemExit):
+        demo.main(["--scenario", "S1", "--agent", "stub", "--gate", "udp", "--mode", "ungated"])
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_full_gate_log_name_unchanged(tmp_path):
+    log = run(tmp_path, "H0")
+    assert log["gate"]["variant"] == "full"
+    assert list(tmp_path.glob("*_diamond_H0_stub_full.json"))

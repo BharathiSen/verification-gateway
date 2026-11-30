@@ -3,6 +3,7 @@
     python3 batch.py --agent stub --repeats 10
     python3 batch.py --agent llm --repeats 10 --pause 2
     python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1,S2 --modes full,ungated
+    python3 batch.py --agent faulty --p 1 --gate t1 --modes gate-only,full --out runs/b.csv
 
 Each run is demo.run_scenario() (same pipeline, same JSON log in runs/); this
 file only adds the loop, the CSV row and the outcome columns.
@@ -30,6 +31,7 @@ import demo
 from agent.llm import LLMError, load_env, model_id
 from config import DEV_SCENARIOS, SCENARIO_TRUTH
 from controller.executor import MODES
+from gate.oam import GATES
 
 DEFAULT_CSV = demo.RUNS_DIR / "batch.csv"
 # The columns planned in PLAN.md Stage 9, then `error`, then the few extra
@@ -41,14 +43,18 @@ COLUMNS = ["run_id", "timestamp", "scenario", "mode", "agent", "model", "p",
            "model_requested", "seed", "repeat", "valid", "agent_correct", "rollback_ok",
            # Stage 10b: what each Claude answer cost and how it ended. `model`
            # above is already the model the API reported. Empty for stub/faulty.
-           "input_tokens", "output_tokens", "stop_reason", "effort"]
+           "input_tokens", "output_tokens", "stop_reason", "effort",
+           # Stage 13: which gate decided (full, or a baseline: t1, udp; "none"
+           # in ungated mode). Also in run_id, so a baseline row never resumes
+           # or shadows the full-gate row of the same run.
+           "gate"]
 NOT_EXECUTED_OUTCOMES = ("BLOCK", "ESCALATE")
 
 
-def run_id(scenario, mode, agent, model, p, seed, repeat):
+def run_id(scenario, mode, agent, model, p, seed, repeat, gate="full"):
     """Same inputs, same id, so a restarted batch knows what is already done."""
     return f"{scenario}|{mode}|{agent}|{model or '-'}|p={p if p is not None else '-'}" \
-           f"|seed={seed if seed is not None else '-'}|r={repeat}"
+           f"|seed={seed if seed is not None else '-'}|r={repeat}|gate={gate}"
 
 
 def error_code(e):
@@ -131,7 +137,8 @@ def row_from_log(rid, log, repeat):
             "rollback_ok": "" if ctl["rollback"] is None else flag(ctl["rollback"]["ok"]),
             # None (stub, faulty) becomes an empty cell, never a 0.
             **{k: "" if rec[k] is None else rec[k]
-               for k in ("input_tokens", "output_tokens", "stop_reason", "effort")}}
+               for k in ("input_tokens", "output_tokens", "stop_reason", "effort")},
+            "gate": log["gate"]["variant"]}
 
 
 def error_row(rid, started, scenario, mode, label, meta, repeat, code, agent_ms):
@@ -142,7 +149,7 @@ def error_row(rid, started, scenario, mode, label, meta, repeat, code, agent_ms)
                p="" if meta["p"] is None else meta["p"],
                seed="" if meta["seed"] is None else meta["seed"],
                model_requested=meta.get("model_id", ""), repeat=repeat, error=code,
-               t_agent_ms="" if agent_ms is None else agent_ms)
+               t_agent_ms="" if agent_ms is None else agent_ms, gate=meta["gate"])
     return row
 
 
@@ -176,8 +183,11 @@ def plan(scenarios, modes, repeats):
 
 
 def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub",
-              p=0.3, seed=0, env=None, pause=0.0, max_errors=3, runs_dir=demo.RUNS_DIR):
+              p=0.3, seed=0, env=None, pause=0.0, max_errors=3, runs_dir=demo.RUNS_DIR,
+              gate="full"):
     """Run every planned run not yet in the CSV. Returns (written, skipped, errors)."""
+    for mode in modes:
+        demo.check_gate(gate, mode)     # refuse before any run, not mid-batch
     meta = {"p": p if kind == "faulty" else None, "seed": seed if kind == "faulty" else None}
     if kind == "llm":
         env = load_env() if env is None else env
@@ -190,7 +200,7 @@ def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub",
     try:
         for repeat, scenario, mode in plan(scenarios, modes, repeats):
             rid = run_id(scenario, mode, kind, meta.get("model_id"), meta["p"], meta["seed"],
-                         repeat)
+                         repeat, gate)
             if rid in done:
                 skipped += 1
                 continue
@@ -208,7 +218,8 @@ def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub",
             started = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
             try:
                 log = demo.run_scenario(net, scenario, timed, label, mode,
-                                        runs_dir=runs_dir, meta=dict(meta, run_id=rid))
+                                        runs_dir=runs_dir, meta=dict(meta, run_id=rid),
+                                        gate_variant=gate)
                 row, in_a_row = row_from_log(rid, log, repeat), 0
             except Exception as e:   # noqa: BLE001 - record it, keep the batch alive
                 code = error_code(e)
@@ -216,7 +227,9 @@ def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub",
                 print(f"[ERROR] {rid}: {code}: {' '.join(str(e).split())[:200]}")
                 if not isinstance(e, LLMError):
                     traceback.print_exc()
-                row = error_row(rid, started, scenario, mode, label, meta, repeat, code, ms)
+                row = error_row(rid, started, scenario, mode, label,
+                                dict(meta, gate="none" if mode == "ungated" else gate),
+                                repeat, code, ms)
                 errors, in_a_row = errors + 1, in_a_row + 1
             writer.writerow(row)
             f.flush()
@@ -251,6 +264,8 @@ def main(argv=None):
     ap.add_argument("--agent", default="stub", choices=["llm", "stub", "faulty"])
     ap.add_argument("--p", type=float, default=0.3, help="faulty agent error probability")
     ap.add_argument("--seed", type=int, default=0, help="faulty agent base seed")
+    ap.add_argument("--gate", default="full", choices=GATES,
+                    help="full = T1-T5; baselines t1 / udp (need modes gate-only,full)")
     ap.add_argument("--out", default=str(DEFAULT_CSV), help="CSV file (appended to)")
     ap.add_argument("--pause", type=float, default=0.0, help="seconds between runs (API quota)")
     ap.add_argument("--max-errors", type=int, default=3,
@@ -263,6 +278,11 @@ def main(argv=None):
                          f"{demo.TOPOLOGY}); use demo.py for other topologies.")
     scenarios = pick(args.scenarios, SCENARIO_TRUTH, DEV_SCENARIOS)
     modes = pick(args.modes, MODES)
+    for mode in modes:
+        try:
+            demo.check_gate(args.gate, mode)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
 
     from mininet.log import setLogLevel
     from network.topology import build, reset_all
@@ -271,7 +291,8 @@ def main(argv=None):
     try:
         written, skipped, errors = run_batch(
             net, args.out, scenarios, modes, args.repeats, args.agent,
-            args.p, args.seed, pause=args.pause, max_errors=args.max_errors)
+            args.p, args.seed, pause=args.pause, max_errors=args.max_errors,
+            gate=args.gate)
         reset_all(net)
     finally:
         net.stop()
