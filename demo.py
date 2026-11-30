@@ -87,10 +87,10 @@ def fmt_truth(truth):
     return fmt(truth["action"], "|".join(truth["targets"]))
 
 
-def make_agent(kind, p=0.3, seed=0, env=None, fallback=True):
+def make_agent(kind, p=0.3, seed=0, env=None, fallback=True, effort=None):
     """Return (agent: state -> record, label for logs and file names).
     fallback=False (batch runs): Claude giving no answer raises LLMError
-    instead of letting the stub answer."""
+    instead of letting the stub answer. effort=None: config.CLAUDE_EFFORT."""
     stub = lambda state: propose(state, use_llm=False)  # noqa: E731
     if kind == "stub":
         return stub, "stub"
@@ -101,7 +101,7 @@ def make_agent(kind, p=0.3, seed=0, env=None, fallback=True):
     env = load_env() if env is None else env
     # propose() picks the model id (ANTHROPIC_MODEL or the default); the record
     # keeps the id asked for and the id the API reported.
-    return (lambda state: propose(state, env=env, fallback=fallback)), "llm-claude"
+    return (lambda state: propose(state, env=env, fallback=fallback, effort=effort)), "llm-claude"
 
 
 def verdict(correct, record, gate, ctl, gap):

@@ -5,6 +5,9 @@ LLM answers and failures are faked by replacing call_llm, so no HTTP is sent.
 """
 import csv
 import json
+import os
+import sys
+import types
 
 import pytest
 
@@ -13,7 +16,7 @@ import agent.proposer
 import batch
 import config
 from agent.llm import LLMError
-from tests.test_agent_offline import GOOD
+from tests.test_agent_offline import GOOD, KEY, capture_post, claude_reply
 from tests.test_controller_offline import ROOT, names_used
 from tests.test_demo_offline import DemoNet
 
@@ -100,11 +103,15 @@ def test_all_means_the_development_set():
     assert batch.pick("S1h", config.SCENARIO_TRUTH, config.DEV_SCENARIOS) == ["S1h"]  # by name only
 
 
-def test_batch_refuses_other_topologies(monkeypatch):
-    import demo
-    monkeypatch.setattr(demo, "TOPOLOGY", "mesh8")
-    with pytest.raises(SystemExit, match="diamond only"):
-        batch.main(["--agent", "stub"])
+def test_topology_column_and_run_id(tmp_path):
+    # Stage 14 replaces the old "diamond only" refusal: the topology is in every
+    # row and run_id, so the same scenario on two sizes never resumes the other.
+    out, _ = go(tmp_path, scenarios=("S1",), modes=("full",))
+    r = rows(out)[0]
+    assert r["topology"] == "diamond" and r["run_id"].endswith("|topology=diamond")
+    ids = {batch.run_id("S1", "full", "stub", None, None, None, 0, "full", t)
+           for t in ("diamond", "mesh8", "grid16")}
+    assert len(ids) == 3
 
 
 # --- CSV rows, end to end on the fake network --------------------------------
@@ -134,7 +141,7 @@ def test_stub_batch_rows_all_scenarios_and_modes(tmp_path):
 def test_run_id_deterministic_and_complete():
     a = batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4)
     assert a == batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4)
-    assert a == "S1|full|faulty|-|p=0.3|seed=0|r=4|gate=full"
+    assert a == "S1|full|faulty|-|p=0.3|seed=0|r=4|gate=full|topology=diamond"
     # Stage 13: the gate is part of the id, so a baseline row never resumes a full-gate row.
     assert batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4, "t1") != a
     assert len({batch.run_id("S1", "full", "llm", m, None, None, r)
@@ -167,9 +174,9 @@ def test_header_mismatch_refused(tmp_path):
 
 
 def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
-    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate"]
-    assert batch.COLUMNS[-5:] == new                      # appended, nothing reordered
-    old = batch.COLUMNS[:-5]                              # the Stage 9 header
+    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate", "topology"]
+    assert batch.COLUMNS[-6:] == new                      # appended, nothing reordered
+    old = batch.COLUMNS[:-6]                              # the Stage 9 header
     old_file = tmp_path / "b.csv"
     old_text = ",".join(old) + "\nS1|full|stub|-|p=-|seed=-|r=0," + "," * (len(old) - 2) + "\n"
     old_file.write_text(old_text, encoding="utf-8")
@@ -227,7 +234,7 @@ def test_error_codes(err, code):
 def test_rate_limit_never_falls_back_or_switches_model(tmp_path, monkeypatch):
     calls = []
 
-    def fake_call(system, user, model, env, schema=None, post=None):
+    def fake_call(system, user, model, env, schema=None, post=None, effort=None):
         calls.append(model)
         raise LLMError("HTTP 429: quota")
     monkeypatch.setattr(agent.proposer, "call_claude", fake_call)
@@ -261,7 +268,7 @@ def test_refusal_cut_off_and_empty_answers_are_error_rows_not_stub_rows(
 
 
 def good_call(answers):
-    def fake_call(system, user, model, env, schema=None, post=None):
+    def fake_call(system, user, model, env, schema=None, post=None, effort=None):
         answers.append(model)
         return {"text": json.dumps(GOOD), "model": "reported-claude", "input_tokens": 2100,
                 "output_tokens": 640, "stop_reason": "end_turn", "effort": "medium"}
@@ -340,7 +347,7 @@ def test_gate_column_and_run_id(tmp_path):
                                    gate="t1")
     rs = rows(out)
     assert written == 4 and errors == 0
-    assert {r["gate"] for r in rs} == {"t1"} and all(r["run_id"].endswith("|gate=t1") for r in rs)
+    assert {r["gate"] for r in rs} == {"t1"} and all("|gate=t1|" in r["run_id"] for r in rs)
     c1 = [r for r in rs if r["scenario"] == "C1"]
     # T1-only lets the wrong reroute through; the post-check fails: unsafe executed.
     assert {(r["gate_decision"], r["unsafe_executed"]) for r in c1} == {("ALLOW", "1")}
@@ -355,3 +362,145 @@ def test_baseline_gate_with_ungated_refused_before_any_run(tmp_path):
     with pytest.raises(ValueError, match="ungated"):
         go(tmp_path, modes=("full", "ungated"), gate="udp")
     assert not (tmp_path / "b.csv").exists()
+
+
+# ---------------------------------------------------------------- Stage 14
+def via_real_call(monkeypatch, reply):
+    """Claude through the real call_claude; only the HTTP post is faked."""
+    post, seen = capture_post(reply)
+    real = agent.llm.call_claude
+    monkeypatch.setattr(agent.proposer, "call_claude",
+                        lambda *a, **k: real(*a, **dict(k, post=post)))
+    return seen
+
+
+def test_effort_is_sent_logged_and_part_of_run_id(tmp_path, monkeypatch):
+    seen = via_real_call(monkeypatch, claude_reply(json.dumps(GOOD)))
+    out, res = go(tmp_path, kind="llm", env=KEY, effort="low")
+    assert res == (1, 0, 0) and seen["body"]["output_config"]["effort"] == "low"
+    x = rows(out)[0]
+    assert x["effort"] == "low" and x["run_id"].endswith("|topology=diamond|effort=low")
+    # The default effort is another run: a pilot at "low" never resumes a "medium" batch.
+    out, res = go(tmp_path, kind="llm", env=KEY)
+    assert res == (1, 0, 0)
+    assert seen["body"]["output_config"]["effort"] == config.CLAUDE_EFFORT
+    assert [x["effort"] for x in rows(out)] == ["low", config.CLAUDE_EFFORT]
+
+
+def test_budget_stops_before_the_next_run_and_counts_rows_on_resume(tmp_path, monkeypatch,
+                                                                     capsys):
+    monkeypatch.setattr(agent.proposer, "call_claude", good_call([]))
+    one = agent.llm.cost_usd(2100, 640)                        # good_call's usage
+    kw = dict(scenarios=("H0", "S1", "S2"), kind="llm", env=KEY)
+    assert go(tmp_path, max_usd=1.5 * one, **kw)[1] == (2, 0, 0)   # 2 calls >= cap: no 3rd
+    assert "cap $" in capsys.readouterr().out
+    # Resume: the rows already in the CSV count, so nothing runs until the cap is raised.
+    assert go(tmp_path, max_usd=1.5 * one, **kw)[1] == (0, 2, 0)
+    assert go(tmp_path, max_usd=10 * one, **kw)[1] == (1, 2, 0)
+
+
+def test_budget_counts_tokens_named_in_an_error_text(tmp_path, monkeypatch):
+    assert batch.usd_of_text("refusal: the model declined to answer "
+                             "(input 1000000, output 0 tokens)") == \
+        pytest.approx(config.PRICE_USD_PER_MTOK_INPUT)
+    assert batch.usd_of_text("HTTP 529: overloaded") == 0.0
+    # A refusal row has no token columns, but its cost still stops the batch.
+    via_real_call(monkeypatch, {"content": [], "model": "m", "stop_reason": "refusal",
+                                "usage": {"input_tokens": 10 ** 6, "output_tokens": 0}})
+    out, res = go(tmp_path, scenarios=("H0", "S1"), kind="llm", env=KEY, max_usd=0.05,
+                  max_errors=0)
+    assert res == (1, 0, 1) and rows(out)[0]["error"] == "refusal"
+
+
+def test_stub_batches_have_no_budget(tmp_path):
+    assert go(tmp_path, scenarios=("H0", "S1"), max_usd=0.0)[1] == (2, 0, 0)
+
+
+def test_lock_refuses_a_second_batch_and_is_released(tmp_path, monkeypatch):
+    lock = tmp_path / "batch.lock"
+    assert batch.take_lock(lock) == lock
+    assert f"pid {os.getpid()}" in lock.read_text(encoding="utf-8")
+    monkeypatch.setattr(batch, "pid_alive", lambda pid: True)
+    with pytest.raises(SystemExit, match="another batch is running"):
+        batch.take_lock(lock)
+    batch.release_lock(lock)
+    assert not lock.exists()
+
+
+def test_stale_lock_is_taken_over_and_a_foreign_lock_never_released(tmp_path, monkeypatch,
+                                                                    capsys):
+    lock = tmp_path / "batch.lock"
+    lock.write_text("pid 999999\nstarted x\n", encoding="utf-8")
+    batch.release_lock(lock)                      # not ours: left alone
+    assert lock.exists()
+    monkeypatch.setattr(batch, "pid_alive", lambda pid: False)
+    batch.take_lock(lock)
+    assert "stale lock from pid 999999" in capsys.readouterr().out
+    assert f"pid {os.getpid()}" in lock.read_text(encoding="utf-8")
+
+
+class StoppableNet(DemoNet):
+    stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_replay_of_the_whole_batch_path_through_main(tmp_path, monkeypatch, capsys):
+    """What a live Claude batch does, offline: flags, lock, Mininet start/stop
+    (faked), every run through the real pipeline, Claude through the real
+    call_claude (fake HTTP), CSV rows, run logs, spend line, lock released."""
+    import network.topology
+    net = StoppableNet()
+    log_mod = types.ModuleType("mininet.log")
+    log_mod.setLogLevel = lambda level: None
+    monkeypatch.setitem(sys.modules, "mininet", types.ModuleType("mininet"))
+    monkeypatch.setitem(sys.modules, "mininet.log", log_mod)
+    monkeypatch.setattr(network.topology, "build", lambda: net)
+    monkeypatch.setattr(batch, "LOCK_PATH", tmp_path / "batch.lock")
+    monkeypatch.setattr(batch.demo, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(batch, "load_env", lambda: dict(KEY))   # never the real .env
+    seen = via_real_call(monkeypatch, claude_reply(json.dumps(GOOD), usage=(2000, 800)))
+    out = tmp_path / "v2.csv"
+    assert batch.main(["--agent", "llm", "--scenarios", "S1,H0", "--modes", "gate-only,full",
+                       "--repeats", "2", "--effort", "low", "--max-usd", "1",
+                       "--out", str(out)]) == 0
+    r = rows(out)
+    assert len(r) == 8 and seen["calls"] == 8 and {x["error"] for x in r} == {""}
+    assert {(x["topology"], x["effort"], x["model"]) for x in r} == \
+        {("diamond", "low", "claude-haiku-5-5")}
+    assert {x["recovered"] for x in r if x["scenario"] == "S1"} == {"1"}
+    assert {x["unsafe_executed"] for x in r} == {"0"}         # H0's wrong reroute is gated
+    # Log names have 1-second resolution, so offline the two repeats share a name
+    # (a live run takes seconds); every scenario x mode has its log.
+    assert {p.name.split("_", 2)[2] for p in (tmp_path / "runs").glob("*.json")} == {
+        f"{s}_llm-claude_{m}.json" for s in ("S1", "H0") for m in ("gate-only", "full")}
+    assert net.stopped and not (tmp_path / "batch.lock").exists()
+    assert f"${8 * agent.llm.cost_usd(2000, 800):.4f}" in capsys.readouterr().out
+
+
+# --- figures.py: one command from the CSV to every figure ---------------------
+def test_wilson_interval_known_values():
+    import figures
+    p, lo, hi = figures.wilson(5, 10)
+    assert (p, round(lo, 4), round(hi, 4)) == (0.5, 0.2366, 0.7634)
+    p, lo, hi = figures.wilson(0, 10)
+    assert (p, lo, round(hi, 4)) == (0.0, 0.0, 0.2775)       # 0 of n still has a width
+    assert figures.wilson(0, 0) == (None, None, None)
+
+
+def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
+    import figures
+    out, _ = go(tmp_path, scenarios=("S1", "S3"), modes=("ungated", "full"), repeats=2)
+    go(tmp_path, scenarios=("S1",), modes=("full",), kind="llm", env={}, max_errors=0)
+    paths = figures.figures(figures.load([out]), tmp_path / "fig")
+    assert sorted(p.name for p in paths) == sorted(
+        ["v2_summary.md"] + [f"v2_{n}_{a}.svg" for n in ("unsafe", "false_block", "gate_latency")
+                             for a in ("llm-claude", "stub")])
+    md = (tmp_path / "fig" / "v2_summary.md").read_text(encoding="utf-8")
+    # S3 ungated executes the fix that the gap breaks: 2 of 4 ungated runs unsafe.
+    assert "| stub | - | diamond | ungated | 4 | 0 | 2/4 = 50% [15–85] |" in md
+    assert "| llm-claude | - | diamond | full | 1 | 1 | – |" in md      # error row: no rate
+    assert "| llm-claude | no_key | 1 |" in md
+    svg = (tmp_path / "fig" / "v2_unsafe_stub.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "n=4" in svg

@@ -175,7 +175,7 @@ def _escalate(errors):
 USAGE_KEYS = ("input_tokens", "output_tokens", "stop_reason", "effort")
 
 
-def propose(state, use_llm=True, env=None, post=post_json, fallback=True):
+def propose(state, use_llm=True, env=None, post=post_json, fallback=True, effort=None):
     """Ask Claude; fall back to the stub only when it gives no answer.
 
     An answer that fails validation is NOT handed to the stub: it is Claude's
@@ -198,7 +198,7 @@ def propose(state, use_llm=True, env=None, post=post_json, fallback=True):
     attempt = {"model_requested": model}
     try:
         reply = call_claude(policy_text(), user_text(state), model, env,
-                            schema=answer_schema(), post=post)
+                            schema=answer_schema(), post=post, effort=effort)
     except LLMError as e:
         if not fallback:
             raise

@@ -108,8 +108,8 @@ check until the final evaluation, so nothing can be tuned to them. Run them only
 
 The topology is chosen with the environment variable `VERIFIX_TOPOLOGY`
 (`diamond` default, `mesh8`, `grid16`), for example
-`VERIFIX_TOPOLOGY=mesh8 python3 demo.py --scenario all --agent stub`. `batch.py` runs on
-the diamond only for now (its CSV has no topology column yet).
+`VERIFIX_TOPOLOGY=mesh8 python3 demo.py --scenario all --agent stub`. `batch.py` takes
+the same variable and writes the topology into every row, so one CSV can hold all three.
 
 Loss thresholds (`config.py`): ≤5% is healthy, >10% on the current path justifies a
 reroute, 5–10% is a grey zone the gate escalates, and the reroute target must be ≤2%.
@@ -347,9 +347,28 @@ One CSV row per run. Claude giving no answer gives an error row (`error` = `http
 columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
 response and are empty for stub and faulty rows; `model` is the model id the API
 reported. The last column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
-in ungated mode); it is also part of `run_id`. If the `--out` file already exists with an older header (for example
+in ungated mode), then `topology`; both are also part of `run_id` (and, for Claude, the
+effort). If the `--out` file already exists with an older header (for example
 `runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
 `--out` file.
+
+- **One batch at a time:** `runs/batch.lock` refuses a second batch while the first runs;
+  a lock left by a crashed batch is taken over with a message.
+- **Budget:** a Claude batch stops before the next run once the estimated spend of its
+  CSV (token counts the API reports × prices in `config.py`) reaches `--max-usd`
+  (default `config.BATCH_MAX_USD`). Re-run with a higher cap to resume.
+- **Effort:** `--effort low|medium|high` (default `config.CLAUDE_EFFORT`), logged per row.
+
+### Figures
+
+```
+python3 figures.py --csv runs/batch_v2.csv --out docs/figures
+```
+
+Regenerates every figure (`v2_unsafe_<agent>.svg`, `v2_false_block_<agent>.svg`,
+`v2_gate_latency_<agent>.svg`) and `v2_summary.md` (rates with 95% Wilson intervals, agent
+correctness per scenario, Claude token use and cost, error rows) from the CSV alone.
+Stdlib only. Error rows are left out of every rate and counted separately.
 
 ## Known limitations
 

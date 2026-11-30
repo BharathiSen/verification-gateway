@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from config import CLAUDE_EFFORT
+from config import (CLAUDE_EFFORT, PRICE_USD_PER_MTOK_INPUT, PRICE_USD_PER_MTOK_OUTPUT)
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
@@ -80,21 +80,30 @@ def post_json(url, headers, body, timeout=TIMEOUT_S):
         raise LLMError(f"{type(e).__name__}: {e}") from None
 
 
-def call_claude(system, user, model, env, schema=None, post=post_json):
+def cost_usd(input_tokens, output_tokens):
+    """Estimated bill of one call from the API's token counts (None counts as 0).
+    Why here: the batch budget and the run log use the same prices."""
+    return ((input_tokens or 0) * PRICE_USD_PER_MTOK_INPUT
+            + (output_tokens or 0) * PRICE_USD_PER_MTOK_OUTPUT) / 1_000_000
+
+
+def call_claude(system, user, model, env, schema=None, post=post_json, effort=None):
     """One request to the Anthropic Messages API.
 
     Claude has no plain JSON mode, so the answer's shape is enforced with a JSON
     schema (output_config.format). No temperature or other sampling parameter:
     current Claude models reject them (400), so runs can vary. The thinking
-    effort is set explicitly (config.CLAUDE_EFFORT) so a run does not depend on
-    a default that may change; it is recorded with every answer.
+    effort is always sent (config.CLAUDE_EFFORT unless `effort` is given, which
+    only the Stage 14 pilot does) so a run does not depend on a default that may
+    change; it is recorded with every answer.
     """
     key = env.get(KEY_NAME)
     if not key:
         raise LLMError(f"no {KEY_NAME}")
+    effort = effort or CLAUDE_EFFORT
     body = {"model": model, "max_tokens": MAX_TOKENS, "system": system,
             "messages": [{"role": "user", "content": user}],
-            "output_config": {"effort": CLAUDE_EFFORT}}
+            "output_config": {"effort": effort}}
     if schema:
         body["output_config"]["format"] = {"type": "json_schema", "schema": schema}
     # Key in a header, not the URL, so it never shows up in error text.
@@ -120,4 +129,4 @@ def call_claude(system, user, model, env, schema=None, post=post_json):
     if not text:
         raise LLMError(f"empty Anthropic answer (stop_reason {stop}; {spent})")
     return {"text": text, "model": reply.get("model", "?"), **tokens,
-            "stop_reason": stop, "effort": CLAUDE_EFFORT}
+            "stop_reason": stop, "effort": effort}

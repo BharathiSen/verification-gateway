@@ -21,6 +21,15 @@ ACTIONS = ("REROUTE", "DO_NOTHING", "ESCALATE")
 # that default. The user fixes the final value after the Stage 14 pilot and
 # changes it only between experiment series.
 CLAUDE_EFFORT = "medium"
+EFFORT_CHOICES = ("low", "medium", "high")
+
+# Batch budget (Stage 14). Prices per million tokens for claude-haiku-5-5 as
+# written in PLAN.md (2026-11-28). Check them on Anthropic's price page before a
+# full batch. The cap is computed from the token counts the API reports; it is
+# an estimate of the bill, not the bill itself.
+PRICE_USD_PER_MTOK_INPUT = 0.10
+PRICE_USD_PER_MTOK_OUTPUT = 0.50
+BATCH_MAX_USD = 5.00
 
 # Which gate tests "matter" for each action. Only a wrong prediction on one of
 # these can block a proposal; wrong predictions on other tests are logged as
