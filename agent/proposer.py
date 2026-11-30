@@ -21,7 +21,7 @@ import time
 from agent.llm import LLMError, call_claude, load_env, model_id, post_json
 from agent.stub import stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
-from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS
+from topology_data import ACCESS_LINKS, DECISION_ROUTERS, EGRESS, INGRESS, PATHS
 
 TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
 FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "reasoning"}
@@ -40,14 +40,23 @@ def policy_text():
     t2_schema = "{" + ", ".join(f'"{n}": bool' for n in names) + "}"
     names_and = " and ".join(names) if len(names) == 2 else ", ".join(names)
     access = " and ".join(ACCESS_LINKS)
-    chooser = " and ".join(routers)
+    every = "both paths" if len(names) == 2 else "every path"
+    all_true = "both are true" if len(names) == 2 else "all are true"
+    chooser = " and ".join(routers) if len(routers) == 2 else ", ".join(routers)
+    # With more than two paths a router can sit on several of them with the same
+    # next hop, so its label may name several paths, and routers off the path in
+    # use may hold a stale or missing route. Said only where it can happen.
+    labels = ("""
+A router's route label lists every path its next hop fits, joined by "+". A path is in
+use when every one of its routers shows it. Routers that are not on the path in use may show
+"none" or another path's name: ignore them.""" if len(names) > 2 else "")
     route_keys = " and ".join(f"routes.{r}.path" for r in routers)
     return f"""You are a network operations agent. You only PROPOSE a fix; an independent
 gate re-tests the network with its own probes and may block your proposal.
 
-Topology: hostA - {routers[0]} - ({paths}) - {routers[-1]} - hostB.
-Access links {access} are on both paths. Only {chooser}
-choose the path; {route_keys} show it ("none" = route missing).
+Topology: hostA - {INGRESS} - ({paths}) - {EGRESS} - hostB.
+Access links {access} are on {every}. Only {chooser}
+choose the path; {route_keys} show it ("none" = route missing).{labels}
 end_to_end.loss_pct is round-trip loss from hostA to hostB on the current path.
 
 Policy (loss in percent):
@@ -64,7 +73,7 @@ Predict the gate's tests as they will look BEFORE any change (true = healthy):
 - T2: reachability only. A path is ok if every link on it answers at least 1 of
   10 pings; loss does NOT fail T2 (a lossy but reachable path is ok, loss is T5's
   job), only a down or unreachable link does. T2_paths gives {names_and}
-  separately; T2 is true only if both are true.
+  separately; T2 is true only if {all_true}.
 - T3: {chooser} use the same, known path.
 - T4: every link is up.
 - T5: no link that is up has more than {h}% loss (down links are skipped).

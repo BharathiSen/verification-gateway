@@ -17,7 +17,7 @@ unit-tested on a machine without Mininet.
 # from network.topology.
 from topology_data import (ACCESS_LINKS, DECISION_ROUTERS, DEFAULT_PATH,  # noqa: F401,E402
                            FIXED_ROUTES, HOST_A_IP, HOST_A_NET, HOST_B_IP,
-                           HOST_B_NET, LINKS, NODES, PATHS, ROUTERS)
+                           HOST_B_NET, LINKS, NODES, PATHS, ROUTERS, path_routes)
 
 
 def intf(node, peer):
@@ -69,9 +69,10 @@ def set_path(net, path):
     This is the building block the controller uses to execute a REROUTE;
     network/ itself never decides when to call it.
     """
-    p = PATHS[path]
-    out = [net[r].cmd(f"ip route replace {dest} via {p[f'{r}_via']}")
-           for r, dest in DECISION_ROUTERS.items()]
+    # Every decision route on this path, in both directions (a router in the
+    # middle of a grid needs a forward and a return route).
+    out = [net[r].cmd(f"ip route replace {dest} via {via}")
+           for r, dest, via in path_routes(path)]
     return "".join(out).strip()
 
 

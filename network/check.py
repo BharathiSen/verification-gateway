@@ -1,6 +1,11 @@
 """Stage 1 live check. Run inside WSL from the repo root:
 
     sudo python3 -m network.check
+    sudo VERIFIX_TOPOLOGY=mesh8 python3 -m network.check     (or grid16)
+
+The faulted links come from the topology tables (the default path's last link,
+and the last link of the first other path that avoids it), so the same seven
+steps run on every topology; on the diamond they are r2-r4 and r3-r4 as before.
 
 Every PASS/FAIL below is computed from a ping that actually ran.
 Exit code is 0 only if every step passed.
@@ -9,7 +14,8 @@ import sys
 import time
 
 from network.probes import ping
-from network.topology import HOST_B_IP, build, link_down, link_loss, reset_all, set_path
+from network.topology import (DEFAULT_PATH, HOST_B_IP, HOST_B_NET, PATHS, ROUTERS, build,
+                              link_down, link_loss, reset_all, set_path)
 
 results = []
 
@@ -31,32 +37,37 @@ def main():
     from mininet.log import setLogLevel
     setLogLevel("warning")
 
+    first = DEFAULT_PATH
+    broken = PATHS[first]["links"][-1]
+    second = next(p for p in PATHS if p != first and broken not in PATHS[p]["links"])
+    broken2 = PATHS[second]["links"][-1]
+    ingress = ROUTERS[0]
     net = build()
     try:
-        r1 = net["r1"]
-        print("r1 route:", r1.cmd("ip route show 10.0.2.0/24").strip())
+        show = lambda: print(f"{ingress} route:", net[ingress].cmd(f"ip route show {HOST_B_NET}").strip())
+        show()
         step("1 healthy network", net, lambda loss: loss == 0)
 
-        link_down(net, "r2-r4")
-        step("2 r2-r4 down (primary broken)", net, lambda loss: loss == 100)
+        link_down(net, broken)
+        step(f"2 {broken} down ({first} broken)", net, lambda loss: loss == 100)
 
         # Preview of S1: the fix the controller will later make.
-        set_path(net, "backup")
-        print("r1 route:", r1.cmd("ip route show 10.0.2.0/24").strip())
-        step("3 r2-r4 down + reroute to backup", net, lambda loss: loss == 0)
+        set_path(net, second)
+        show()
+        step(f"3 {broken} down + reroute to {second}", net, lambda loss: loss == 0)
 
         reset_all(net)
-        print("r1 route:", r1.cmd("ip route show 10.0.2.0/24").strip())
-        step("4 reset_all -> primary again", net, lambda loss: loss == 0)
+        show()
+        step(f"4 reset_all -> {first} again", net, lambda loss: loss == 0)
 
-        link_down(net, "r3-r4")
-        step("5 r3-r4 down (backup broken, primary ok)", net, lambda loss: loss == 0)
+        link_down(net, broken2)
+        step(f"5 {broken2} down ({second} broken, {first} ok)", net, lambda loss: loss == 0)
         reset_all(net)
 
         # Partial loss: expected round-trip loss is about 51% for 30% each way.
         # Random, so we only require "some but not all" packets lost.
-        link_loss(net, "r2-r4", 30)
-        step("6 r2-r4 30% loss each way (50 pings)", net,
+        link_loss(net, broken, 30)
+        step(f"6 {broken} 30% loss each way (50 pings)", net,
              lambda loss: 0 < loss < 100, count=50)
 
         reset_all(net)

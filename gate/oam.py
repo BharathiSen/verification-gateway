@@ -14,7 +14,8 @@ import time
 from config import LOSS_HEALTHY_MAX_PCT as LOSS_OK_PCT
 from network.probes import ping
 from network.topology import DECISION_ROUTERS, HOST_B_IP, LINKS, PATHS, link_intfs
-from telemetry.state import intf_up, route_path
+from telemetry.state import intf_up, read_route_text, route_path
+from topology_data import resolve_path
 
 # "passed" in T1/T5 means loss at or below the healthy threshold from config.
 # T5 reports the raw per-link loss too, so the Stage 5 decision can apply the
@@ -67,10 +68,10 @@ def t3_route(net):
     If they disagree (or one has no route) traffic cannot make a round trip.
     """
     t0 = time.monotonic()
-    used = {r: route_path(net[r].cmd(f"ip route show {dest}").strip(), r)
-            for r, dest in DECISION_ROUTERS.items()}
-    first = next(iter(used.values()))
-    ok = first in PATHS and all(p == first for p in used.values())
+    used = {r: route_path(read_route_text(net, r), r) for r in DECISION_ROUTERS}
+    # strict: every decision router on the path in use must name it (routers off
+    # that path may hold stale routes and are ignored).
+    ok = resolve_path(used, strict=True) is not None
     return _result("T3", "route check " + "/".join(used), ok, used,
                    " ".join(f"{r}={p}" for r, p in used.items()), t0)
 
