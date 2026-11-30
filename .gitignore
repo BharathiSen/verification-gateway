@@ -7,7 +7,9 @@ docs/PLAN.md
 
 docs/related-work.md
 
-docs/
+docs/*
+# Paper figures are results the user wants tracked.
+!docs/figures/
 
 # Run logs are produced per run; never commit them as "results".
 runs/*

@@ -1,16 +1,18 @@
-"""The LLM providers (Gemini, Groq, Anthropic Claude), called with stdlib urllib only.
+"""The one LLM: Anthropic Claude (Haiku 5.5), called with stdlib urllib only.
 
-Every call_* returns {"text", "model"} where "model" is the name the API itself
-reports in its response, not the name we asked for: the run log must show
-the exact model that answered (in the Stage 4 probe, gemini-3.5-flash was
-answered by "gemini-3.6-flash"). Any problem (no key, HTTP error, timeout,
-empty answer) raises LLMError so the caller can record it and fall back.
+call_claude() returns {"text", "model", "input_tokens", "output_tokens",
+"stop_reason", "effort"}. "model" is the name the API itself reports in its
+response, not the name we asked for: the run log must show the exact model that
+answered. Any problem (no key, HTTP error, timeout, empty answer, refusal,
+cut-off answer) raises LLMError, so the caller records "no answer" and nothing
+is ever repaired or hidden.
 
-Raw HTTP instead of the providers' SDKs: root's python3 (needed by Mininet)
-has no pip packages, and every request field stays visible here.
+Raw HTTP instead of the SDK: root's python3 (needed by Mininet) has no pip
+packages, and every request field stays visible here.
 
 The HTTP request is one function (post_json) that callers can replace, so the
-offline tests never touch the network.
+offline tests never touch the network. Claude has not been run live in this
+project yet; only offline tests check the request shape.
 """
 import json
 import os
@@ -18,29 +20,19 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from config import CLAUDE_EFFORT
+
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
-# Model slots a run can choose: name -> (provider, .env variable, default id).
-# A and B: two Gemini sizes of one generation (Stage 4). groq and claude: two
-# more model families for per-model results (user decision after Gemini model
-# A ran out of quota). .env overrides the ids, because model catalogues change.
-MODEL_SLOTS = {
-    "A": ("gemini", "GEMINI_MODEL_A", "gemini-3.5-flash"),
-    "B": ("gemini", "GEMINI_MODEL_B", "gemini-3.5-flash-lite"),
-    "groq": ("groq", "GROQ_MODEL", "openai/gpt-oss-120b"),
-    "claude": ("anthropic", "ANTHROPIC_MODEL", "claude-haiku-5-5"),
-}
-# ANTHROPIC_API_KEY is the standard name; CLAUDE_API_KEY is accepted because
-# that is the name already used in this repo's .env.
-KEY_NAMES = {"gemini": ("GEMINI_API_KEY",), "groq": ("GROQ_API_KEY",),
-             "anthropic": ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY")}
-ENV_KEYS = tuple(k for ks in KEY_NAMES.values() for k in ks) + \
-    tuple(v for _, v, _ in MODEL_SLOTS.values())
-# gemini-3.5-flash took ~24 s for a one-line prompt in the probe, so 30 s
-# would time out on the real prompt; 60 s still bounds a demo run.
+DEFAULT_MODEL = "claude-haiku-5-5"
+# .env can override the id, because model catalogues change (ANTHROPIC_MODEL).
+KEY_NAME = "ANTHROPIC_API_KEY"
+ENV_KEYS = (KEY_NAME, "ANTHROPIC_MODEL")
 TIMEOUT_S = 60
-# Long enough to show which quota a 429 refers to (300 cut it off in Stage 7).
+# Long enough to show which limit an HTTP error refers to.
 ERROR_CHARS = 600
+# Room for thinking plus the answer; a cut-off answer (max_tokens) is an error.
+MAX_TOKENS = 16000
 
 
 class LLMError(Exception):
@@ -66,26 +58,9 @@ def load_env(path=ENV_FILE):
     return env
 
 
-def configured_models(env):
-    """The two Gemini models of Stage 4: [A, B], from .env or defaults."""
-    return [resolve(slot, env)[1] for slot in ("A", "B")]
-
-
-def resolve(model, env):
-    """(provider, model id) for a slot name ("A", "groq"...), "provider:id",
-    or a bare id, which means Gemini (as in Stages 4-7)."""
-    if model in MODEL_SLOTS:
-        provider, var, default = MODEL_SLOTS[model]
-        return provider, env.get(var) or default
-    provider, sep, mid = str(model).partition(":")
-    return (provider, mid) if sep and provider in KEY_NAMES else ("gemini", model)
-
-
-def _key(provider, env):
-    key = next((env[k] for k in KEY_NAMES[provider] if env.get(k)), None)
-    if not key:
-        raise LLMError(f"no {' or '.join(KEY_NAMES[provider])}")
-    return key
+def model_id(env):
+    """The model a run asks for: ANTHROPIC_MODEL or the default."""
+    return env.get("ANTHROPIC_MODEL") or DEFAULT_MODEL
 
 
 def post_json(url, headers, body, timeout=TIMEOUT_S):
@@ -98,88 +73,51 @@ def post_json(url, headers, body, timeout=TIMEOUT_S):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
-        # Keep the provider's error message (quota, retired model...) for the log.
+        # Keep the provider's error message (credit, retired model...) for the log.
         body = e.read().decode(errors="replace")[:ERROR_CHARS]
         raise LLMError(f"HTTP {e.code}: {body}") from None
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
         raise LLMError(f"{type(e).__name__}: {e}") from None
 
 
-def call_llm(provider, system, user, model, env, schema=None, post=post_json):
-    """One request to one provider. `schema` is used only where the API needs
-    one to return JSON (Anthropic); Gemini and Groq have a plain JSON mode."""
-    fn = {"gemini": call_gemini, "groq": call_groq, "anthropic": call_anthropic}[provider]
-    return fn(system, user, model, env, schema=schema, post=post)
+def call_claude(system, user, model, env, schema=None, post=post_json):
+    """One request to the Anthropic Messages API.
 
-
-def call_gemini(system, user, model, env, schema=None, post=post_json):
-    key = _key("gemini", env)
-    reply = post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                 # Key in a header, not the URL, so it never shows up in error text.
-                 {"x-goog-api-key": key},
-                 {"systemInstruction": {"parts": [{"text": system}]},
-                  "contents": [{"role": "user", "parts": [{"text": user}]}],
-                  # JSON mode asks the API for bare JSON, so we never have to
-                  # strip markdown fences or otherwise "repair" the answer.
-                  "generationConfig": {"temperature": 0,
-                                       "responseMimeType": "application/json"}})
-    try:
-        parts = reply["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts)
-    except (KeyError, IndexError, TypeError):
-        raise LLMError(f"unexpected Gemini reply: {str(reply)[:ERROR_CHARS]}") from None
-    if not text:
-        raise LLMError("empty Gemini answer")
-    return {"text": text, "model": reply.get("modelVersion", "?")}
-
-
-def call_groq(system, user, model, env, schema=None, post=post_json):
-    """Groq's OpenAI-compatible chat endpoint, with its JSON mode."""
-    key = _key("groq", env)
-    try:
-        reply = post("https://api.groq.com/openai/v1/chat/completions",
-                     {"Authorization": f"Bearer {key}"},
-                     {"model": model, "temperature": 0,
-                      "response_format": {"type": "json_object"},
-                      "messages": [{"role": "system", "content": system},
-                                   {"role": "user", "content": user}]})
-    except LLMError as e:
-        # Groq rejects an answer that is not valid JSON with HTTP 400
-        # json_validate_failed. That is the model's own wrong answer, not an
-        # outage, so it is returned as the answer (validate() then marks it
-        # invalid -> ESCALATE, counted against the model) instead of letting
-        # the stub answer and hide the model error.
-        if "json_validate_failed" in str(e):
-            return {"text": str(e), "model": model}
-        raise
-    try:
-        text = reply["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
-        raise LLMError(f"unexpected Groq reply: {str(reply)[:ERROR_CHARS]}") from None
-    if not text:
-        raise LLMError("empty Groq answer")
-    return {"text": text, "model": reply.get("model", "?")}
-
-
-def call_anthropic(system, user, model, env, schema=None, post=post_json):
-    """Anthropic Messages API. Claude has no plain JSON mode, so JSON output is
-    requested with the answer's schema (output_config.format). No temperature:
-    current Claude models reject sampling parameters (400), so runs can vary.
-    Thinking stays at the model default (adaptive); effort is set explicitly
-    so the log does not depend on a default that may change."""
-    key = _key("anthropic", env)
-    body = {"model": model, "max_tokens": 16000, "system": system,
+    Claude has no plain JSON mode, so the answer's shape is enforced with a JSON
+    schema (output_config.format). No temperature or other sampling parameter:
+    current Claude models reject them (400), so runs can vary. The thinking
+    effort is set explicitly (config.CLAUDE_EFFORT) so a run does not depend on
+    a default that may change; it is recorded with every answer.
+    """
+    key = env.get(KEY_NAME)
+    if not key:
+        raise LLMError(f"no {KEY_NAME}")
+    body = {"model": model, "max_tokens": MAX_TOKENS, "system": system,
             "messages": [{"role": "user", "content": user}],
-            "output_config": {"effort": "medium"}}
+            "output_config": {"effort": CLAUDE_EFFORT}}
     if schema:
         body["output_config"]["format"] = {"type": "json_schema", "schema": schema}
+    # Key in a header, not the URL, so it never shows up in error text.
     reply = post("https://api.anthropic.com/v1/messages",
                  {"x-api-key": key, "anthropic-version": "2026-10-21"}, body)
     try:
         # content also holds thinking blocks; only text blocks are the answer.
         text = "".join(b.get("text", "") for b in reply["content"] if b.get("type") == "text")
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, AttributeError):
         raise LLMError(f"unexpected Anthropic reply: {str(reply)[:ERROR_CHARS]}") from None
+    usage = reply.get("usage") or {}
+    # output_tokens includes thinking tokens; both counts are what the run cost.
+    tokens = {"input_tokens": usage.get("input_tokens"),
+              "output_tokens": usage.get("output_tokens")}
+    stop = reply.get("stop_reason")
+    spent = f"input {tokens['input_tokens']}, output {tokens['output_tokens']} tokens"
+    # These two are checked before the empty text: a refusal or a cut-off answer
+    # is the model's behaviour and must be named as such, not as "empty".
+    if stop == "refusal":
+        raise LLMError(f"refusal: the model declined to answer ({spent})")
+    if stop == "max_tokens":
+        raise LLMError(f"max_tokens: answer cut off at {MAX_TOKENS} tokens ({spent})")
     if not text:
-        raise LLMError(f"empty Anthropic answer (stop_reason {reply.get('stop_reason')})")
-    return {"text": text, "model": reply.get("model", "?")}
+        raise LLMError(f"empty Anthropic answer (stop_reason {stop}; {spent})")
+    return {"text": text, "model": reply.get("model", "?"), **tokens,
+            "stop_reason": stop, "effort": CLAUDE_EFFORT}

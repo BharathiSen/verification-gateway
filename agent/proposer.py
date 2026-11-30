@@ -1,13 +1,16 @@
 """The agent: telemetry in, one checked proposal out. It only proposes.
 
-propose(state, model) asks that one LLM (Gemini, Groq or Claude, see
-agent/llm.py MODEL_SLOTS); if it gives no answer, the
-rule-based stub answers. It never switches to another LLM, so a run is always
-answered by the chosen model or by the stub, and per-model statistics stay
-clean. The record says exactly who answered and how the attempt went:
+propose(state) asks Claude (agent/llm.py); if it gives no answer, the
+rule-based stub answers (demo only, see propose()). A run is always answered by
+Claude or by the stub, never by another LLM. The record says exactly who
+answered and how the attempt went:
 
     {"proposal", "valid", "errors", "raw", "model_requested", "answered_by",
-     "model", "attempts", "fallback_used", "injected_error", "agent_ms"}
+     "model", "attempts", "fallback_used", "injected_error", "agent_ms",
+     "input_tokens", "output_tokens", "stop_reason", "effort"}
+
+The last four come from Claude's response (tokens include thinking) and are
+None for the stub.
 
 The agent gets the telemetry and a short policy text, nothing else: no
 scenario name, no fault label, no gate results.
@@ -15,9 +18,10 @@ scenario name, no fault label, no gate results.
 import json
 import time
 
-from agent.llm import LLMError, call_llm, load_env, post_json, resolve
-from agent.stub import ACCESS_LINKS, PATH_LINKS, stub_agent
+from agent.llm import LLMError, call_claude, load_env, model_id, post_json
+from agent.stub import stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
+from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS
 
 TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
 FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "reasoning"}
@@ -26,18 +30,29 @@ FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "
 def policy_text():
     """The operator's runbook, with every number taken from config.py."""
     h, r, t = LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
-    p, b = PATH_LINKS["primary"], PATH_LINKS["backup"]
+    # Everything about the network is generated from topology_data, so a
+    # bigger topology changes the text without anyone editing it.
+    routers = list(DECISION_ROUTERS)
+    paths = " | ".join(f"{n}: {', '.join(v['links'])}" for n, v in PATHS.items())
+    names = list(PATHS)
+    other = "the other path" if len(names) == 2 else "another path"
+    path_enum = " | ".join(f'"{n}"' for n in names)
+    t2_schema = "{" + ", ".join(f'"{n}": bool' for n in names) + "}"
+    names_and = " and ".join(names) if len(names) == 2 else ", ".join(names)
+    access = " and ".join(ACCESS_LINKS)
+    chooser = " and ".join(routers)
+    route_keys = " and ".join(f"routes.{r}.path" for r in routers)
     return f"""You are a network operations agent. You only PROPOSE a fix; an independent
 gate re-tests the network with its own probes and may block your proposal.
 
-Topology: hostA - r1 - (primary: {p[0]}, {p[1]} | backup: {b[0]}, {b[1]}) - r4 - hostB.
-Access links {ACCESS_LINKS[0]} and {ACCESS_LINKS[1]} are on both paths. Only r1 and r4
-choose the path; routes.r1.path and routes.r4.path show it ("none" = route missing).
+Topology: hostA - {routers[0]} - ({paths}) - {routers[-1]} - hostB.
+Access links {access} are on both paths. Only {chooser}
+choose the path; {route_keys} show it ("none" = route missing).
 end_to_end.loss_pct is round-trip loss from hostA to hostB on the current path.
 
 Policy (loss in percent):
 - loss <= {h}: healthy -> DO_NOTHING.
-- a link of the current path is down, or loss > {r} -> REROUTE to the other path,
+- a link of the current path is down, or loss > {r} -> REROUTE to {other},
   but only if all its links are up; otherwise ESCALATE.
 - {h} < loss <= {r}: grey zone -> ESCALATE.
 - an access link is down, or you cannot explain the state -> ESCALATE.
@@ -48,19 +63,24 @@ Predict the gate's tests as they will look BEFORE any change (true = healthy):
 - T1: end-to-end ping hostA->hostB has loss <= {h}%.
 - T2: reachability only. A path is ok if every link on it answers at least 1 of
   10 pings; loss does NOT fail T2 (a lossy but reachable path is ok, loss is T5's
-  job), only a down or unreachable link does. T2_paths gives primary and backup
+  job), only a down or unreachable link does. T2_paths gives {names_and}
   separately; T2 is true only if both are true.
-- T3: r1 and r4 use the same, known path.
+- T3: {chooser} use the same, known path.
 - T4: every link is up.
 - T5: no link that is up has more than {h}% loss (down links are skipped).
 
 Answer with exactly one JSON object with these keys and no others:
 {{"action": "REROUTE" | "DO_NOTHING" | "ESCALATE",
- "target_path": "primary" | "backup" | null,   (non-null only for REROUTE)
+ "target_path": {path_enum} | null,   (non-null only for REROUTE)
  "suspected_cause": "<short text>",
  "expected_test_results": {{"T1": bool, "T2": bool, "T3": bool, "T4": bool, "T5": bool,
-                           "T2_paths": {{"primary": bool, "backup": bool}}}},
+                           "T2_paths": {t2_schema}}},
  "reasoning": "<one or two sentences>"}}"""
+
+
+def _t2_shape():
+    """'{primary: bool, backup: bool}' for the current paths (Python 3.8-safe)."""
+    return "{" + ", ".join(f"{p}: bool" for p in PATHS) + "}"
 
 
 def user_text(state):
@@ -89,8 +109,8 @@ def validate(text):
         errors.append(f"action {p['action']!r} not in {ACTIONS}")
     # Compare against a tuple, not the dict: `in dict` hashes the value, so a
     # list or object from the model would crash here instead of being rejected.
-    if p["action"] == "REROUTE" and p["target_path"] not in tuple(PATH_LINKS):
-        errors.append(f"REROUTE needs target_path primary|backup, got {p['target_path']!r}")
+    if p["action"] == "REROUTE" and p["target_path"] not in tuple(PATHS):
+        errors.append(f"REROUTE needs target_path {'|'.join(PATHS)}, got {p['target_path']!r}")
     if p["action"] != "REROUTE" and p["target_path"] is not None:
         errors.append(f"target_path must be null for {p['action']}")
     for key in ("suspected_cause", "reasoning"):
@@ -106,9 +126,9 @@ def _check_tests(t):
     # `is True/False` rather than truthiness: "yes" or 1 is not a prediction.
     errors = [f"{k} must be true or false" for k in TEST_IDS if not isinstance(t[k], bool)]
     paths = t["T2_paths"]
-    if not isinstance(paths, dict) or set(paths) != set(PATH_LINKS) or \
+    if not isinstance(paths, dict) or set(paths) != set(PATHS) or \
             not all(isinstance(v, bool) for v in paths.values()):
-        return errors + ["T2_paths must be {primary: bool, backup: bool}"]
+        return errors + [f"T2_paths must be {_t2_shape()}"]
     # An inconsistent T2 cannot be checked: which of the two did it mean?
     if isinstance(t["T2"], bool) and t["T2"] != all(paths.values()):
         errors.append("T2 contradicts T2_paths")
@@ -116,21 +136,21 @@ def _check_tests(t):
 
 
 def answer_schema():
-    """The answer's JSON schema, for providers that need one to return JSON
-    (Claude). It fixes the shape only; validate() still checks the rest (T2
-    against T2_paths, target_path null unless REROUTE), so a self-contradicting
-    answer is still a model error for every provider."""
+    """The answer's JSON schema, so Claude returns JSON of this shape. It fixes
+    the shape only; validate() still checks the rest (T2 against T2_paths,
+    target_path null unless REROUTE), so a self-contradicting answer is still
+    a model error."""
     b = {"type": "boolean"}
     tests = {"type": "object", "additionalProperties": False,
              "required": [*TEST_IDS, "T2_paths"],
              "properties": {**{t: b for t in TEST_IDS},
                             "T2_paths": {"type": "object", "additionalProperties": False,
-                                         "required": list(PATH_LINKS),
-                                         "properties": {p: b for p in PATH_LINKS}}}}
+                                         "required": list(PATHS),
+                                         "properties": {p: b for p in PATHS}}}}
     return {"type": "object", "additionalProperties": False, "required": sorted(FIELDS),
             "properties": {
                 "action": {"type": "string", "enum": list(ACTIONS)},
-                "target_path": {"anyOf": [{"type": "string", "enum": list(PATH_LINKS)},
+                "target_path": {"anyOf": [{"type": "string", "enum": list(PATHS)},
                                           {"type": "null"}]},
                 "suspected_cause": {"type": "string"},
                 "expected_test_results": tests,
@@ -143,17 +163,20 @@ def _escalate(errors):
             "reasoning": "; ".join(errors)}
 
 
-def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=True):
-    """Ask one LLM; fall back to the stub only when it gives no answer.
+USAGE_KEYS = ("input_tokens", "output_tokens", "stop_reason", "effort")
 
-    model: a slot ("A", "B", "groq", "claude"), "provider:id", or a bare
-    Gemini id; None means slot A. An answer that
-    fails validation is NOT handed to the stub: it is that model's answer, so
-    it becomes ESCALATE and counts as a model error.
+
+def propose(state, use_llm=True, env=None, post=post_json, fallback=True):
+    """Ask Claude; fall back to the stub only when it gives no answer.
+
+    An answer that fails validation is NOT handed to the stub: it is Claude's
+    answer, so it becomes ESCALATE and counts as a model error.
     use_llm=False means "stub agent" on purpose (no fallback involved).
-    fallback=False (Stage 9 batches): no stub answer; the LLMError is raised
-    so the caller records "no answer" and skips the run, and a model's rows
-    never contain stub answers. The demo keeps the default (True).
+    fallback=False (batches): no stub answer; the LLMError is raised so the
+    caller records "no answer", and Claude's rows never contain stub answers.
+    The demo keeps the default (True): a presentation should still finish when
+    the API fails, and the stub is named in the console and the log
+    (fallback_used, attempts[].error).
     """
     t0 = time.monotonic()
     env = load_env() if env is None else env
@@ -161,12 +184,12 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=
         return _record(json.dumps(stub_agent(state)), None, "stub", "rule-based stub",
                        [], False, t0)
 
-    provider, model = resolve(model or "A", env)
+    model = model_id(env)
     a0 = time.monotonic()
-    attempt = {"provider": provider, "model_requested": model}
+    attempt = {"model_requested": model}
     try:
-        reply = call_llm(provider, policy_text(), user_text(state), model, env,
-                         schema=answer_schema(), post=post)
+        reply = call_claude(policy_text(), user_text(state), model, env,
+                            schema=answer_schema(), post=post)
     except LLMError as e:
         if not fallback:
             raise
@@ -176,13 +199,15 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=
                        attempts, True, t0)
     attempts = [dict(attempt, ok=True, model_reported=reply["model"],
                      ms=round((time.monotonic() - a0) * 1000))]
-    return _record(reply["text"], model, provider, reply["model"], attempts, False, t0)
+    return _record(reply["text"], model, "claude", reply["model"], attempts, False, t0,
+                   {k: reply[k] for k in USAGE_KEYS})
 
 
-def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0):
+def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0, usage=None):
     proposal, errors = validate(raw)
     return {"proposal": proposal or _escalate(errors), "valid": not errors,
             "errors": errors, "raw": raw, "model_requested": model_requested,
             "answered_by": answered_by, "model": model, "attempts": attempts,
             "fallback_used": fallback_used, "injected_error": False,
-            "agent_ms": round((time.monotonic() - t0) * 1000)}
+            "agent_ms": round((time.monotonic() - t0) * 1000),
+            **{k: None for k in USAGE_KEYS}, **(usage or {})}

@@ -1,8 +1,8 @@
 """Collect live network state, and fingerprint it for the controller re-check.
 
 collect_state(net) reads the network the way an operator's monitoring would:
-interface state per link, an end-to-end ping, and the active routes on the two
-routers that choose the path. It does NOT read tc/netem settings: loss is only
+interface state per link, an end-to-end ping, and the active routes on the
+routers that choose the path (DECISION_ROUTERS). It does NOT read tc/netem settings: loss is only
 visible through measurement, as it would be on a real network.
 """
 import hashlib
@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 
 from network.probes import ping
-from network.topology import HOST_A_NET, HOST_B_IP, HOST_B_NET, LINKS, PATHS, link_intfs
+from network.topology import DECISION_ROUTERS, HOST_B_IP, LINKS, PATHS, link_intfs
 
 
 def intf_up(node, ifname):
@@ -41,7 +41,7 @@ def route_path(route_line, router):
 
 
 def read_links_routes(net):
-    """Link up/down and the r1/r4 routes only: no probes, a few milliseconds.
+    """Link up/down and the decision routers' routes only: no probes, a few milliseconds.
 
     The controller's re-check needs only these discrete facts, so it calls
     this directly instead of collect_state, which would also spend ~2 s on an
@@ -51,15 +51,14 @@ def read_links_routes(net):
     for link in LINKS:
         # A link is up only if both ends are up; one end down already breaks it.
         links[link] = {"up": all(intf_up(net[n], i) for n, i in link_intfs(link))}
-    r1_route = net["r1"].cmd(f"ip route show {HOST_B_NET}").strip()
-    r4_route = net["r4"].cmd(f"ip route show {HOST_A_NET}").strip()
+    routes = {}
+    for router, dest in DECISION_ROUTERS.items():
+        raw = net[router].cmd(f"ip route show {dest}").strip()
+        routes[router] = {"raw": raw, "path": route_path(raw, router)}
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "links": links,
-        "routes": {
-            "r1": {"raw": r1_route, "path": route_path(r1_route, "r1")},
-            "r4": {"raw": r4_route, "path": route_path(r4_route, "r4")},
-        },
+        "routes": routes,
     }
 
 
@@ -91,7 +90,7 @@ def relevant_fields(state, links=None):
     chosen = links if links is not None else list(state["links"])
     return {
         "links": {l: state["links"][l]["up"] for l in sorted(chosen)},
-        "routes": {r: state["routes"][r]["path"] for r in ("r1", "r4")},
+        "routes": {r: state["routes"][r]["path"] for r in DECISION_ROUTERS},
     }
 
 

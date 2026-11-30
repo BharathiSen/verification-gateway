@@ -109,13 +109,34 @@ def test_faulty_s2_ungated_harmful_and_rolled_back(tmp_path):
 
 
 def test_llm_without_key_falls_back_to_stub_and_logs_it(tmp_path):
-    agent = demo.make_agent("llm", model="B", env={})
-    assert agent[1] == "llm-B"
+    agent = demo.make_agent("llm", env={})
+    assert agent[1] == "llm-claude"
     log = run(tmp_path, "S1", agent=agent)
     rec = log["record"]
     assert rec["fallback_used"] and rec["answered_by"] == "stub"
-    assert rec["model_requested"] == "gemini-3.5-flash-lite"   # default model B
-    assert rec["attempts"][0]["error"] == "no GEMINI_API_KEY"
+    assert rec["model_requested"] == "claude-haiku-5-5"
+    assert rec["attempts"][0]["error"] == "no ANTHROPIC_API_KEY"
+    assert rec["input_tokens"] is None                         # no Claude usage to log
+
+
+def test_llm_answer_logs_usage_model_and_effort(tmp_path, monkeypatch):
+    import agent.proposer
+    from tests.test_agent_offline import GOOD
+    monkeypatch.setattr(agent.proposer, "call_claude", lambda *a, **k: {
+        "text": json.dumps(GOOD), "model": "reported-claude", "input_tokens": 3000,
+        "output_tokens": 700, "stop_reason": "end_turn", "effort": "medium"})
+    log = run(tmp_path, "S1", agent=demo.make_agent("llm", env={"ANTHROPIC_API_KEY": "k"}))
+    rec = log["record"]
+    assert not rec["fallback_used"] and rec["answered_by"] == "claude"
+    assert (rec["model"], rec["input_tokens"], rec["output_tokens"], rec["stop_reason"],
+            rec["effort"]) == ("reported-claude", 3000, 700, "end_turn", "medium")
+    saved = json.loads(next(tmp_path.glob("*_S1_llm-claude_full.json")).read_text(encoding="utf-8"))
+    assert saved["record"]["input_tokens"] == 3000 and saved["agent"] == "llm-claude"
+
+
+def test_demo_has_no_model_flag():
+    with pytest.raises(SystemExit):
+        demo.main(["--agent", "llm", "--model", "A"])
 
 
 def test_run_log_written_and_readable(tmp_path):

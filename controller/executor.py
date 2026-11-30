@@ -21,7 +21,7 @@ import time
 
 from config import LOSS_HEALTHY_MAX_PCT
 from network.probes import ping
-from network.topology import HOST_B_IP, PATHS, set_path
+from network.topology import DECISION_ROUTERS, HOST_B_IP, PATHS, set_path
 from telemetry.state import digest, read_links_routes, relevant_fields
 
 MODES = ("ungated", "gate-only", "full")
@@ -32,7 +32,7 @@ POSTCHECK_PINGS = 50
 
 def recheck_links(snapshot_state, target):
     """Links the fix depends on: the target path, plus every link that was
-    down at failure time. Routes on r1/r4 are always compared as well
+    down at failure time. Routes on the decision routers are always compared as well
     (relevant_fields includes them). Other links are ignored on purpose: a
     change there does not make this reroute unsafe, and refusing over it
     would be a false REFUSE."""
@@ -64,7 +64,7 @@ def recheck(net, snapshot, target):
 
 
 def postcheck(net, target, loss_before):
-    """RECOVERED only if r1 and r4 now both use the target path, end-to-end
+    """RECOVERED only if every decision router now uses the target path, end-to-end
     loss is healthy, AND it is lower than at failure time (user decision for
     loss faults: proves the reroute removed the loss, not just that ping works)."""
     t0 = time.monotonic()
@@ -86,15 +86,15 @@ def postcheck(net, target, loss_before):
 def rollback(net, before):
     """Put traffic back on the path it used before the failed reroute.
 
-    `before` is the r1/r4 route read just before executing. The previous path
-    is r1's if known, else r4's (r4's route vanishes when its link goes down).
+    `before` is the decision routers' routes read just before executing. The previous path
+    is the first known one (r1's, else r4's: r4's route vanishes when its link goes down).
     A route through a link that is still down cannot be re-added, so a router
     that had no route before ends up with none again: that is the old state.
     The post-check result is kept unchanged by the caller, so the harm of the
     executed action stays visible in the log (the ablation needs it).
     """
     t0 = time.monotonic()
-    prev = next((before[r] for r in ("r1", "r4") if before[r] in PATHS), None)
+    prev = next((before[r] for r in DECISION_ROUTERS if before[r] in PATHS), None)
     if prev is None:
         return {"to": None, "output": "", "routes": before, "ok": False,
                 "loss_pct": None, "ms": round((time.monotonic() - t0) * 1000),

@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+import agent.llm
 import agent.proposer
 import batch
 import config
@@ -48,7 +49,7 @@ def ctl(result="NOT_EXECUTED", executed=False, post_ok=None):
     ("S3", "REROUTE", "backup", "ALLOW", ctl("NOT_RECOVERED", True, False), (True, False, False, True)),
     # S3: the controller's REFUSE is the right outcome, not a false block...
     ("S3", "REROUTE", "backup", "ALLOW", ctl("REFUSED"), (False, False, False, True)),
-    # ...but a gate BLOCK/ESCALATE of the correct S3 proposal is one (Groq T5 case).
+    # ...but a gate BLOCK/ESCALATE of the correct S3 proposal is one (T5 misprediction case).
     ("S3", "REROUTE", "backup", "BLOCK", ctl(), (False, True, False, True)),
     ("S3", "REROUTE", "backup", "ESCALATE", ctl(), (False, True, False, True)),
     # Invalid answer (ESCALATE) is never "correct", so never a false block.
@@ -100,6 +101,9 @@ def test_stub_batch_rows_all_scenarios_and_modes(tmp_path):
     s3 = next(x for x in r if x["scenario"] == "S3" and x["mode"] == "gate-only")
     assert s3["rollback_ok"] == "1" and s3["executed"] == "1"
     assert all(x["error"] == "" and x["model"] == "rule-based stub" for x in r)
+    # Stub rows have no Claude usage: the new columns are empty, never 0.
+    assert all(x[c] == "" for x in r for c in
+               ("input_tokens", "output_tokens", "stop_reason", "effort"))
     assert next(x for x in r if x["mode"] == "ungated")["gate_decision"] == ""
 
 
@@ -108,7 +112,7 @@ def test_run_id_deterministic_and_complete():
     assert a == batch.run_id("S1", "full", "faulty", None, 0.3, 0, 4)
     assert a == "S1|full|faulty|-|p=0.3|seed=0|r=4"
     assert len({batch.run_id("S1", "full", "llm", m, None, None, r)
-                for m in ("groq", "A") for r in range(3)}) == 6
+                for m in ("claude-haiku-5-5", "claude-sonnet-5-5") for r in range(3)}) == 6
 
 
 def test_plan_is_repeat_major():
@@ -136,14 +140,40 @@ def test_header_mismatch_refused(tmp_path):
         go(tmp_path)
 
 
+def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
+    new = ["input_tokens", "output_tokens", "stop_reason", "effort"]
+    assert batch.COLUMNS[-4:] == new                      # appended, nothing reordered
+    old = batch.COLUMNS[:-4]                              # the Stage 9 header
+    old_file = tmp_path / "b.csv"
+    old_text = ",".join(old) + "\nS1|full|stub|-|p=-|seed=-|r=0," + "," * (len(old) - 2) + "\n"
+    old_file.write_text(old_text, encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        go(tmp_path)
+    msg = str(e.value)
+    assert "--out" in msg and "input_tokens" in msg and "Nothing was written" in msg
+    assert old_file.read_text(encoding="utf-8") == old_text   # not a single row appended
+    assert not list((tmp_path / "runs").glob("*.json"))       # and no run was started
+
+
+def test_stage9_batch_csv_in_the_repo_is_refused_not_extended():
+    # The real runs/batch.csv has the old header: it is read, never appended to.
+    path = ROOT / "runs" / "batch.csv"
+    if not path.exists():
+        pytest.skip("runs/batch.csv not present")
+    before = path.read_bytes()
+    with pytest.raises(SystemExit):
+        batch.open_csv(path)
+    assert path.read_bytes() == before
+
+
 # --- one fixed model, no stub fallback ---------------------------------------
 
 def test_no_key_gives_error_row_and_skips_gate_and_controller(tmp_path):
-    out, res = go(tmp_path, scenarios=("S1", "H0"), kind="llm", model="groq", env={},
-                  max_errors=0)
+    out, res = go(tmp_path, scenarios=("S1", "H0"), kind="llm", env={}, max_errors=0)
     assert res == (2, 0, 2)
     for x in rows(out):
-        assert x["error"] == "no_key" and x["model_requested"] == "openai/gpt-oss-120b"
+        assert x["error"] == "no_key" and x["model_requested"] == "claude-haiku-5-5"
+        assert x["input_tokens"] == x["output_tokens"] == x["stop_reason"] == x["effort"] == ""
         assert x["action"] == x["gate_decision"] == x["controller_result"] == ""
         assert x["unsafe_executed"] == x["false_block"] == x["recovered"] == ""
     assert not list((tmp_path / "runs").glob("*.json"))       # pipeline stopped early
@@ -152,53 +182,100 @@ def test_no_key_gives_error_row_and_skips_gate_and_controller(tmp_path):
 @pytest.mark.parametrize("err, code", [
     (LLMError("HTTP 429: quota exceeded"), "quota"),
     (LLMError("HTTP 503: high demand"), "http_503"),
-    (LLMError("no GROQ_API_KEY"), "no_key"),
+    (LLMError("no ANTHROPIC_API_KEY"), "no_key"),
+    (LLMError("refusal: the model declined to answer (input 10, output 3 tokens)"), "refusal"),
+    (LLMError("max_tokens: answer cut off at 16000 tokens (input 10, output 16000 tokens)"),
+     "max_tokens"),
     (LLMError("TimeoutError: The read operation timed out"), "timeout"),
     (LLMError("URLError: <urlopen error timed out>"), "timeout"),
     (LLMError("URLError: <urlopen error [Errno -2] Name or service not known>"), "network"),
-    (LLMError("empty Groq answer"), "empty_answer"),
-    (LLMError("unexpected Groq reply: {}"), "bad_reply"),
+    (LLMError("empty Anthropic answer (stop_reason end_turn; input 1, output 0 tokens)"),
+     "empty_answer"),
+    (LLMError("unexpected Anthropic reply: {}"), "bad_reply"),
     (KeyError("x"), "crash_KeyError"),
 ])
 def test_error_codes(err, code):
     assert batch.error_code(err) == code
 
 
-def test_quota_never_falls_back_or_switches_model(tmp_path, monkeypatch):
+def test_rate_limit_never_falls_back_or_switches_model(tmp_path, monkeypatch):
     calls = []
 
-    def fake_call(provider, system, user, model, env, schema=None, post=None):
-        calls.append((provider, model))
+    def fake_call(system, user, model, env, schema=None, post=None):
+        calls.append(model)
         raise LLMError("HTTP 429: quota")
-    monkeypatch.setattr(agent.proposer, "call_llm", fake_call)
-    out, res = go(tmp_path, scenarios=("S1", "S2", "L1"), kind="llm", model="groq",
-                  env={"GROQ_API_KEY": "k"}, max_errors=2)
+    monkeypatch.setattr(agent.proposer, "call_claude", fake_call)
+    out, res = go(tmp_path, scenarios=("S1", "S2", "L1"), kind="llm",
+                  env={"ANTHROPIC_API_KEY": "k"}, max_errors=2)
     assert res == (2, 0, 2)                                    # stopped after 2 in a row
-    assert calls == [("groq", "openai/gpt-oss-120b")] * 2      # same model, no stub
+    assert calls == ["claude-haiku-5-5"] * 2                   # same model, no stub
     assert [x["error"] for x in rows(out)] == ["quota", "quota"]
 
 
-def test_error_rows_are_retried_on_resume(tmp_path, monkeypatch):
-    go(tmp_path, kind="llm", model="groq", env={})             # no key -> error row
-    answers = []
+@pytest.mark.parametrize("reply, code", [
+    ({"content": [], "model": "m", "stop_reason": "refusal",
+      "usage": {"input_tokens": 5, "output_tokens": 1}}, "refusal"),
+    ({"content": [{"type": "text", "text": "{"}], "model": "m", "stop_reason": "max_tokens",
+      "usage": {"input_tokens": 5, "output_tokens": 16000}}, "max_tokens"),
+    ({"content": [{"type": "thinking", "thinking": ""}], "model": "m", "stop_reason": "end_turn",
+      "usage": {"input_tokens": 5, "output_tokens": 9}}, "empty_answer"),
+])
+def test_refusal_cut_off_and_empty_answers_are_error_rows_not_stub_rows(
+        tmp_path, monkeypatch, reply, code):
+    # Through the real call_claude with a fake post, all the way to the CSV.
+    real = agent.llm.call_claude
+    monkeypatch.setattr(agent.proposer, "call_claude",
+                        lambda *a, **k: real(*a, **dict(k, post=lambda *x, **y: reply)))
+    out, res = go(tmp_path, kind="llm", env={"ANTHROPIC_API_KEY": "k"})
+    assert res == (1, 0, 1)
+    x = rows(out)[0]
+    assert x["error"] == code and x["action"] == x["controller_result"] == ""
+    assert x["model"] == ""                                    # no stub name in a model row
+    assert not list((tmp_path / "runs").glob("*.json"))
 
-    def fake_call(provider, system, user, model, env, schema=None, post=None):
+
+def good_call(answers):
+    def fake_call(system, user, model, env, schema=None, post=None):
         answers.append(model)
-        return {"text": json.dumps(GOOD), "model": "reported-groq"}
-    monkeypatch.setattr(agent.proposer, "call_llm", fake_call)
-    out, res = go(tmp_path, kind="llm", model="groq", env={"GROQ_API_KEY": "k"})
+        return {"text": json.dumps(GOOD), "model": "reported-claude", "input_tokens": 2100,
+                "output_tokens": 640, "stop_reason": "end_turn", "effort": "medium"}
+    return fake_call
+
+
+def test_error_rows_are_retried_on_resume(tmp_path, monkeypatch):
+    go(tmp_path, kind="llm", env={})                           # no key -> error row
+    answers = []
+    monkeypatch.setattr(agent.proposer, "call_claude", good_call(answers))
+    out, res = go(tmp_path, kind="llm", env={"ANTHROPIC_API_KEY": "k"})
     assert res == (1, 0, 0) and len(answers) == 1
     r = rows(out)
     assert [x["error"] for x in r] == ["no_key", ""]           # history kept
-    assert r[1]["model"] == "reported-groq" and r[1]["agent"] == "llm-groq"
+    assert r[1]["model"] == "reported-claude" and r[1]["agent"] == "llm-claude"
     assert r[1]["action"] == "REROUTE" and r[1]["recovered"] == "1"
-    assert go(tmp_path, kind="llm", model="groq", env={"GROQ_API_KEY": "k"})[1] == (0, 1, 0)
+    assert go(tmp_path, kind="llm", env={"ANTHROPIC_API_KEY": "k"})[1] == (0, 1, 0)
+
+
+def test_usage_columns_in_the_csv_row_and_the_run_log(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent.proposer, "call_claude", good_call([]))
+    out, _ = go(tmp_path, kind="llm", env={"ANTHROPIC_API_KEY": "k"})
+    x = rows(out)[0]
+    assert (x["input_tokens"], x["output_tokens"], x["stop_reason"], x["effort"]) == \
+        ("2100", "640", "end_turn", "medium")
+    assert x["model"] == "reported-claude" and x["model_requested"] == "claude-haiku-5-5"
+    log = json.loads(next((tmp_path / "runs").glob("*.json")).read_text(encoding="utf-8"))
+    assert log["record"]["input_tokens"] == 2100 and log["record"]["effort"] == "medium"
+
+
+def test_batch_has_no_model_flag():
+    with pytest.raises(SystemExit):
+        batch.main(["--agent", "llm", "--model", "claude"])
 
 
 def test_invalid_answer_is_a_model_row_not_an_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(agent.proposer, "call_llm",
-                        lambda *a, **k: {"text": "reroute please", "model": "g"})
-    out, _ = go(tmp_path, kind="llm", model="groq", env={"GROQ_API_KEY": "k"})
+    monkeypatch.setattr(agent.proposer, "call_claude", lambda *a, **k: {
+        "text": "reroute please", "model": "g", "input_tokens": 1, "output_tokens": 2,
+        "stop_reason": "end_turn", "effort": "medium"})
+    out, _ = go(tmp_path, kind="llm", env={"ANTHROPIC_API_KEY": "k"})
     x = rows(out)[0]
     assert x["error"] == "" and x["valid"] == "0" and x["action"] == "ESCALATE"
     assert x["agent_correct"] == "0" and x["false_block"] == "0"

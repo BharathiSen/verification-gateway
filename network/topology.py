@@ -8,38 +8,16 @@ Routers are plain Mininet hosts (Linux network namespaces) with ip_forward=1
 and static routes. There are no switches, so no OpenFlow controller is
 involved: every behaviour comes from standard Linux tools (ip, tc).
 
-Mininet is imported inside build() only, so the data tables below can be
-imported and unit-tested on a machine without Mininet.
+Mininet is imported inside build() only, so this module can be imported and
+unit-tested on a machine without Mininet.
 """
 
-# link name -> (node_a, ip_a, node_b, ip_b); every link is its own /24.
-LINKS = {
-    "hostA-r1": ("hostA", "10.0.1.10", "r1", "10.0.1.1"),
-    "r1-r2": ("r1", "10.1.12.1", "r2", "10.1.12.2"),
-    "r2-r4": ("r2", "10.1.24.2", "r4", "10.1.24.4"),
-    "r1-r3": ("r1", "10.1.13.1", "r3", "10.1.13.3"),
-    "r3-r4": ("r3", "10.1.34.3", "r4", "10.1.34.4"),
-    "r4-hostB": ("r4", "10.0.2.1", "hostB", "10.0.2.10"),
-}
-NODES = ["hostA", "hostB", "r1", "r2", "r3", "r4"]
-HOST_A_IP, HOST_B_IP = "10.0.1.10", "10.0.2.10"
-HOST_A_NET, HOST_B_NET = "10.0.1.0/24", "10.0.2.0/24"
-
-# Only r1 and r4 decide which path is used, so a reroute changes exactly
-# two routes. r2 and r3 always know both host subnets (FIXED_ROUTES), which
-# means either path works the moment r1 and r4 point at it.
-PATHS = {
-    "primary": {"links": ["r1-r2", "r2-r4"], "r1_via": "10.1.12.2", "r4_via": "10.1.24.2"},
-    "backup": {"links": ["r1-r3", "r3-r4"], "r1_via": "10.1.13.3", "r4_via": "10.1.34.3"},
-}
-DEFAULT_PATH = "primary"
-
-FIXED_ROUTES = {
-    "hostA": ["default via 10.0.1.1"],
-    "hostB": ["default via 10.0.2.1"],
-    "r2": [f"{HOST_A_NET} via 10.1.12.1", f"{HOST_B_NET} via 10.1.24.4"],
-    "r3": [f"{HOST_A_NET} via 10.1.13.1", f"{HOST_B_NET} via 10.1.34.4"],
-}
+# The tables live in topology_data.py (no Mininet import) so agent/ can read
+# the same data. Re-exported here: the rest of the code keeps importing them
+# from network.topology.
+from topology_data import (ACCESS_LINKS, DECISION_ROUTERS, DEFAULT_PATH,  # noqa: F401,E402
+                           FIXED_ROUTES, HOST_A_IP, HOST_A_NET, HOST_B_IP,
+                           HOST_B_NET, LINKS, NODES, PATHS, ROUTERS)
 
 
 def intf(node, peer):
@@ -71,7 +49,7 @@ def build():
         for node, ifname, ip in ((a, intf(a, b), ip_a), (b, intf(b, a), ip_b)):
             net[node].cmd(f"ip addr flush dev {ifname}")
             net[node].cmd(f"ip addr add {ip}/24 dev {ifname}")
-    for r in ("r1", "r2", "r3", "r4"):
+    for r in ROUTERS:
         net[r].cmd("sysctl -qw net.ipv4.ip_forward=1")
     install_routes(net, DEFAULT_PATH)
     return net
@@ -86,15 +64,15 @@ def install_routes(net, path):
 
 
 def set_path(net, path):
-    """Point r1 and r4 at `path`. Returns the command outputs (empty = ok).
+    """Point every decision router at `path`. Returns the command outputs (empty = ok).
 
     This is the building block the controller uses to execute a REROUTE;
     network/ itself never decides when to call it.
     """
     p = PATHS[path]
-    out_r1 = net["r1"].cmd(f"ip route replace {HOST_B_NET} via {p['r1_via']}")
-    out_r4 = net["r4"].cmd(f"ip route replace {HOST_A_NET} via {p['r4_via']}")
-    return (out_r1 + out_r4).strip()
+    out = [net[r].cmd(f"ip route replace {dest} via {p[f'{r}_via']}")
+           for r, dest in DECISION_ROUTERS.items()]
+    return "".join(out).strip()
 
 
 # ---------------------------------------------------------------- faults
