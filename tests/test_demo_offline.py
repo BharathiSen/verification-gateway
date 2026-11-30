@@ -32,6 +32,11 @@ class DemoNode(FakeNode):
         if command.startswith("ip neigh flush"):         # reset_all: empty ARP caches
             n.flushed.append((self.name, command.split()[-1]))
             return ""
+        if command.startswith("cat /sys/class/net/"):    # pin_neighbours reads the peer MAC
+            return f"02:00:00:00:00:{len(command) % 100:02d}\n"
+        if command.startswith("ip neigh replace"):       # pin_neighbours: permanent entry
+            n.pinned.append((self.name, command))
+            return ""
         if command.startswith("ip route del"):           # reset_all, before reinstalling
             if self.name in n.routes:
                 n.routes[self.name] = "none"
@@ -50,7 +55,7 @@ class DemoNode(FakeNode):
 class DemoNet(FakeNet):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.flushed = []
+        self.flushed, self.pinned = [], []
 
     def __getitem__(self, name):
         return DemoNode(self, name)
@@ -262,13 +267,21 @@ def test_verdict_agent_escalate_and_invalid():
     assert v["outcome"] == "agent escalated to a human (invalid answer)"
 
 
-def test_reset_flushes_every_neighbour_cache():
-    # Every scenario starts with the same (empty) ARP caches on both ends of
-    # every link, whatever ran before (Stage 12: T2 depended on it).
+def test_reset_flushes_then_pins_every_neighbour():
+    # Every scenario starts with the same ARP state, whatever ran before: caches
+    # flushed, then one permanent entry per link end pointing at the peer's own
+    # address and MAC (Stage 12: a lossy link's ARP made T2 say BROKEN).
     from network.topology import link_intfs, reset_all
     net = DemoNet()
     reset_all(net)
     assert sorted(net.flushed) == sorted(x for l in LINKS for x in link_intfs(l))
+    expect = sorted((node, peer_ip, f"{node}-{peer}")
+                    for a, ip_a, b, ip_b in LINKS.values()
+                    for node, peer, peer_ip in ((a, b, ip_b), (b, a, ip_a)))
+    got = sorted((node, c.split()[3], c.split()[c.split().index("dev") + 1])
+                 for node, c in net.pinned)
+    assert got == expect
+    assert all(c.endswith("nud permanent") and " lladdr 02:00:" in c for _, c in net.pinned)
 
 
 def test_demo_never_changes_routes_itself():

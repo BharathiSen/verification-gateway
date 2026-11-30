@@ -51,8 +51,27 @@ def build():
             net[node].cmd(f"ip addr add {ip}/24 dev {ifname}")
     for r in ROUTERS:
         net[r].cmd("sysctl -qw net.ipv4.ip_forward=1")
+    pin_neighbours(net)
     install_routes(net, DEFAULT_PATH)
     return net
+
+
+def pin_neighbours(net):
+    """Permanent ARP entries on both ends of every link (user decision, Stage 12).
+
+    Why: with dynamic ARP, the first probe across a lossy link must resolve the
+    peer's MAC over that same link; the request is lost ~half the time at 30%
+    loss each way, the kernel retries only after ~1 s, and a 10-ping probe can
+    end with 0 replies on a link that works (measured live: T2 BROKEN in 3/20
+    cold trials, also with one retry). Pinned entries take address resolution
+    out of every probe (T2, T5, telemetry, post-check), so results do not depend
+    on cache state. A stated simplification: real networks resolve dynamically.
+    """
+    for a, ip_a, b, ip_b in LINKS.values():
+        for node, peer, peer_ip in ((a, b, ip_b), (b, a, ip_a)):
+            mac = net[peer].cmd(f"cat /sys/class/net/{intf(peer, node)}/address").strip()
+            net[node].cmd(f"ip neigh replace {peer_ip} lladdr {mac} "
+                          f"dev {intf(node, peer)} nud permanent")
 
 
 def install_routes(net, path):
@@ -118,10 +137,9 @@ def reset_all(net):
     kept the previous scenario's reroute (seen live on mesh8 in Stage 12: r5
     was "none" in H0 but "p2" after S1), so a scenario's telemetry and path
     resolution depended on which scenario ran before it.
-    Neighbour (ARP) caches are flushed for the same reason: a link taken down
-    loses its entries and one left up keeps them, so whether the gate's first
-    probe on a lossy link had to resolve an address first depended on the
-    previous scenario (seen live in Stage 12: T2 0/10 on a 30% link after N2).
+    Neighbour (ARP) caches are flushed and the permanent entries pinned again:
+    taking a link down can drop its entries, and any learned ones would make the
+    next scenario's start state depend on the previous one (see pin_neighbours).
     """
     for link in LINKS:
         a, _, b, _ = LINKS[link]
@@ -132,4 +150,5 @@ def reset_all(net):
     for r, dests in DECISION_ROUTERS.items():
         for d in dests:
             net[r].cmd(f"ip route del {d} 2>/dev/null")
+    pin_neighbours(net)
     install_routes(net, DEFAULT_PATH)
