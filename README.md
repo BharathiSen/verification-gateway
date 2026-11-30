@@ -45,7 +45,7 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 |---|---|---|
 | `network/` | Diamond topology, `set_path`, fault injector (`link_down`, `link_loss`, `reset_all`) | `network/topology.py` |
 | `telemetry/` | Link up/down, 10-ping end-to-end loss, r1/r4 routes, snapshot digest | `telemetry/state.py` |
-| `agent/` | Builds the policy prompt, asks one LLM, validates its JSON strictly; rule-based stub and faulty agent | `agent/proposer.py`, `agent/llm.py`, `agent/stub.py` |
+| `agent/` | Builds the policy prompt, asks Claude, validates its JSON strictly; rule-based stub and faulty agent | `agent/proposer.py`, `agent/llm.py`, `agent/stub.py` |
 | `gate/` | OAM tests T1–T5, then the decision from the fixed rules in `config.py` | `gate/oam.py`, `gate/decide.py` |
 | `controller/` | Re-check, execute, post-check, rollback; the three modes | `controller/executor.py` |
 | `config.py` | Loss thresholds and the "tests that matter" table, fixed before any run | |
@@ -97,19 +97,18 @@ package 2.3.0.
 3. No pip packages are needed at runtime. Mininet needs root, so everything runs with
    root's system `python3`; all LLM calls use the standard library (`urllib`).
 
-4. LLM keys (only for `--agent llm`): copy `.env.example` to `.env` and fill in what you
-   have. `.env` is gitignored; never commit it.
+4. Claude key (only for `--agent llm`): copy `.env.example` to `.env` and fill it in.
+   `.env` is gitignored; never commit it. Claude is the only LLM in this project.
 
    ```
-   GEMINI_API_KEY=      # slots A and B (default gemini-3.5-flash / gemini-3.5-flash-lite)
-   GROQ_API_KEY=        # slot groq     (default openai/gpt-oss-120b)
-   ANTHROPIC_API_KEY=   # slot claude   (default claude-haiku-5-5; CLAUDE_API_KEY also accepted)
+   ANTHROPIC_API_KEY=   # the standard name; no other name is read
+   ANTHROPIC_MODEL=     # optional; default claude-haiku-5-5
    ```
 
-   The model ids can be overridden with `GEMINI_MODEL_A`, `GEMINI_MODEL_B`, `GROQ_MODEL`
-   and `ANTHROPIC_MODEL`. If the chosen model gives no answer (no key, quota, timeout),
-   the rule-based stub answers instead, never another LLM, and the console and the run
-   log both say so.
+   The thinking effort is `CLAUDE_EFFORT` in `config.py` (now `"medium"`). If Claude gives
+   no answer (no key, HTTP error, refusal, answer cut off at `max_tokens`, empty answer),
+   `demo.py` lets the rule-based stub answer and says so in the console and the run log;
+   `batch.py` never does: it writes an error row instead.
 
 5. Offline tests (Windows or any Python with pytest; no Mininet, no network, no keys):
 
@@ -130,7 +129,6 @@ or inside WSL: `cd /mnt/c/Users/Admin/Projects/verification-gateway && sudo pyth
 
 ```
 python3 demo.py [--scenario H0|S1|S2|S3|L1|all] [--agent llm|stub|faulty]
-                [--model A|B|groq|claude|provider:model-id]
                 [--mode full|gate-only|ungated] [--inject-during-gap]
                 [--p 0.3] [--seed 0]
 ```
@@ -138,8 +136,7 @@ python3 demo.py [--scenario H0|S1|S2|S3|L1|all] [--agent llm|stub|faulty]
 | Flag | Default | Meaning |
 |---|---|---|
 | `--scenario` | `all` | One scenario, or all five in order |
-| `--agent` | `llm` | `llm` = a real model; `stub` = the rule-based agent; `faulty` = the stub with an error model |
-| `--model` | `A` | Model slot for `--agent llm`: `A`, `B` (Gemini), `groq`, `claude`, or `provider:id` such as `groq:qwen/qwen3-32b` |
+| `--agent` | `llm` | `llm` = Claude (run label `llm-claude`); `stub` = the rule-based agent; `faulty` = the stub with an error model |
 | `--mode` | `full` | `full` = gate + controller re-check; `gate-only` = no re-check; `ungated` = no gate and no re-check |
 | `--inject-during-gap` | off | Also take r3-r4 down after the gate, before the controller (S3 always does this) |
 | `--p` | `0.3` | Faulty agent: probability of swapping in a wrong allowed action |
@@ -148,7 +145,7 @@ python3 demo.py [--scenario H0|S1|S2|S3|L1|all] [--agent llm|stub|faulty]
 Examples:
 
 ```
-python3 demo.py --scenario S1 --agent llm --model groq
+python3 demo.py --scenario S1 --agent llm        # needs ANTHROPIC_API_KEY; not run live yet
 python3 demo.py --scenario all --agent stub --mode gate-only
 python3 demo.py --scenario S2 --agent faulty --p 1 --seed 0 --mode ungated
 python3 demo.py --scenario L1 --inject-during-gap
@@ -156,7 +153,8 @@ python3 demo.py --scenario L1 --inject-during-gap
 
 Each run prints `[FAULT] [TELEMETRY] [AGENT] [GATE] [GAP] [CONTROLLER] [RESULT] [LOG]`
 blocks with timings and writes `runs/<UTC time>_<scenario>_<agent>_<mode>.json` with the
-snapshot, the full agent record (raw answer, requested and API-reported model, every
+snapshot, the full agent record (raw answer, requested and API-reported model, input and
+output tokens (output includes thinking), stop reason, thinking effort, every
 attempt, fallback, injected error), every gate measurement and the decision, the
 controller result (re-check, post-check, rollback), the verdict and the timings.
 `runs/` is gitignored.
@@ -295,7 +293,23 @@ S2: REROUTE backup by rule-based stub -> gate BLOCK -> NOT_EXECUTED; wrong actio
 ```
 
 These are single runs of the deterministic stub, shown to explain the output. They are
-not results; measured results per model and mode come from the batch runner (Stage 9).
+not results; measured results per mode come from the batch runner.
+
+### Batch runs
+
+```
+python3 batch.py --agent stub --repeats 10 --out runs/my_batch.csv
+python3 batch.py --agent llm --repeats 10 --pause 2 --out runs/claude_batch.csv
+python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1,S2 --modes full,ungated
+```
+
+One CSV row per run. Claude giving no answer gives an error row (`error` = `http_4xx`,
+`refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The last four
+columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
+response and are empty for stub and faulty rows; `model` is the model id the API
+reported. If the `--out` file already exists with an older header (for example
+`runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
+`--out` file.
 
 ## Known limitations
 
@@ -309,17 +323,17 @@ not results; measured results per model and mode come from the batch runner (Sta
   (S1/S3) some models predict T5 = fail, but T5 skips down links and passes. T5 matters for
   REROUTE, so the gate blocks a correct fix. This is reported as a false block (cost of
   safety); the rule was not tuned after seeing the error.
-- **Gemini quota.** Model A (`gemini-3.5-flash`) returned HTTP 429 on most calls on
-  2026-11-22, so those runs were stub fallbacks. Batch runs need a quota plan. Gemini can
-  also answer with a newer model than requested (`gemini-3.5-flash` answered as
-  `gemini-3.6-flash`); the log keeps both names.
-- **Claude not yet run live.** The Anthropic account had no credit (HTTP 400 "credit
-  balance is too low"), so every Claude run so far was a stub fallback; only offline tests
-  check the request.
+- **Claude has not been run live yet.** Claude Haiku 5.5 is the only LLM, and no real
+  API call has ever succeeded: an earlier attempt failed with HTTP 400 "credit balance is
+  too low". Only offline tests (fake HTTP) check the request shape, the JSON schema and the
+  refusal / `max_tokens` / empty-answer handling. Token use, cost, answer quality and the
+  thinking effort (`CLAUDE_EFFORT`, now `"medium"`, to be fixed after a pilot) are unknown
+  until the first live run.
 - **Claude is not temperature 0.** Current Claude models reject sampling parameters, so
-  Claude runs are not deterministic like the Gemini and Groq runs (temperature 0).
-- **Invalid-answer rates are not like-for-like across providers.** Claude's JSON shape is
-  enforced by the API (`output_config.format`); Gemini and Groq only get a JSON mode.
+  repeated runs can differ.
+- **Older logs came from other models.** Some files in `runs/` (and the 2026-11-25 batch
+  CSV) hold results from other LLM providers and from the stub; those providers are no longer in the code;
+  they are kept as history and cannot be reproduced with this version.
 - **Access links are not handled.** Faults on hostA-r1 or r4-hostB cannot be fixed by a
   reroute; the agent policy escalates them and the gate has no rule for them.
 - **Loss changes between gate and controller are not re-checked.** The re-check compares

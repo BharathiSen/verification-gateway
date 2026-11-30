@@ -1,6 +1,6 @@
 """Stage 7: run scenarios end to end on the live Mininet network.
 
-    python3 demo.py --scenario S1 --agent llm [--model A|B]
+    python3 demo.py --scenario S1 --agent llm
     python3 demo.py --scenario all --agent stub --mode gate-only
     python3 demo.py --scenario S2 --agent faulty --p 1 --seed 0
     python3 demo.py --scenario L1 --inject-during-gap
@@ -59,22 +59,21 @@ def fmt(action, target):
     return f"{action} {target}" if target else str(action)
 
 
-def make_agent(kind, model=None, p=0.3, seed=0, env=None, fallback=True):
+def make_agent(kind, p=0.3, seed=0, env=None, fallback=True):
     """Return (agent: state -> record, label for logs and file names).
-    fallback=False (batch runs): an LLM that gives no answer raises LLMError
+    fallback=False (batch runs): Claude giving no answer raises LLMError
     instead of letting the stub answer."""
     stub = lambda state: propose(state, use_llm=False)  # noqa: E731
     if kind == "stub":
         return stub, "stub"
     if kind == "faulty":
-        # Wraps the stub, not Gemini (user decision): same seed = same run, no
+        # Wraps the stub, not Claude (user decision): same seed = same run, no
         # API cost, so the gate's effect on injected errors is isolated.
         return FaultyAgent(stub, p, seed), "faulty"
     env = load_env() if env is None else env
-    # The slot name ("A", "groq", ...) is resolved to a provider and model id
-    # inside propose(); the record keeps the id asked for and the id reported.
-    return (lambda state: propose(state, model=model, env=env, fallback=fallback)), \
-        f"llm-{model}"
+    # propose() picks the model id (ANTHROPIC_MODEL or the default); the record
+    # keeps the id asked for and the id the API reported.
+    return (lambda state: propose(state, env=env, fallback=fallback)), "llm-claude"
 
 
 def verdict(truth, record, gate, ctl, gap):
@@ -106,6 +105,9 @@ def show_agent(rec):
     p = rec["proposal"]
     print(f"[AGENT] answered by {rec['answered_by']} (requested {rec['model_requested']}, "
           f"model {rec['model']}), {rec['agent_ms']} ms")
+    if rec["input_tokens"] is not None:
+        print(f"        tokens in {rec['input_tokens']} / out {rec['output_tokens']} (incl. thinking), "
+              f"stop {rec['stop_reason']}, effort {rec['effort']}")
     for a in rec["attempts"]:
         if not a["ok"]:
             # API errors are multi-line JSON; one line keeps the console readable
@@ -212,8 +214,6 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--scenario", default="all", choices=[*SCENARIOS, "all"])
     ap.add_argument("--agent", default="llm", choices=["llm", "stub", "faulty"])
-    ap.add_argument("--model", default="A",
-                    help="A, B (Gemini), groq, claude (from .env), or provider:model-id")
     ap.add_argument("--p", type=float, default=0.3, help="faulty agent error probability")
     ap.add_argument("--seed", type=int, default=0, help="faulty agent random seed")
     ap.add_argument("--mode", default="full", choices=MODES)
@@ -221,9 +221,8 @@ def main(argv=None):
                     help=f"also take {GAP_LINK} down between the gate and the controller")
     args = ap.parse_args(argv)
 
-    agent, label = make_agent(args.agent, args.model, args.p, args.seed)
-    meta = {"model_flag": args.model if args.agent == "llm" else None,
-            "p": args.p if args.agent == "faulty" else None,
+    agent, label = make_agent(args.agent, args.p, args.seed)
+    meta = {"p": args.p if args.agent == "faulty" else None,
             "seed": args.seed if args.agent == "faulty" else None}
     names = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
 

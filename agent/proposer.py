@@ -1,13 +1,16 @@
 """The agent: telemetry in, one checked proposal out. It only proposes.
 
-propose(state, model) asks that one LLM (Gemini, Groq or Claude, see
-agent/llm.py MODEL_SLOTS); if it gives no answer, the
-rule-based stub answers. It never switches to another LLM, so a run is always
-answered by the chosen model or by the stub, and per-model statistics stay
-clean. The record says exactly who answered and how the attempt went:
+propose(state) asks Claude (agent/llm.py); if it gives no answer, the
+rule-based stub answers (demo only, see propose()). A run is always answered by
+Claude or by the stub, never by another LLM. The record says exactly who
+answered and how the attempt went:
 
     {"proposal", "valid", "errors", "raw", "model_requested", "answered_by",
-     "model", "attempts", "fallback_used", "injected_error", "agent_ms"}
+     "model", "attempts", "fallback_used", "injected_error", "agent_ms",
+     "input_tokens", "output_tokens", "stop_reason", "effort"}
+
+The last four come from Claude's response (tokens include thinking) and are
+None for the stub.
 
 The agent gets the telemetry and a short policy text, nothing else: no
 scenario name, no fault label, no gate results.
@@ -15,7 +18,7 @@ scenario name, no fault label, no gate results.
 import json
 import time
 
-from agent.llm import LLMError, call_llm, load_env, post_json, resolve
+from agent.llm import LLMError, call_claude, load_env, model_id, post_json
 from agent.stub import stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS
@@ -133,10 +136,10 @@ def _check_tests(t):
 
 
 def answer_schema():
-    """The answer's JSON schema, for providers that need one to return JSON
-    (Claude). It fixes the shape only; validate() still checks the rest (T2
-    against T2_paths, target_path null unless REROUTE), so a self-contradicting
-    answer is still a model error for every provider."""
+    """The answer's JSON schema, so Claude returns JSON of this shape. It fixes
+    the shape only; validate() still checks the rest (T2 against T2_paths,
+    target_path null unless REROUTE), so a self-contradicting answer is still
+    a model error."""
     b = {"type": "boolean"}
     tests = {"type": "object", "additionalProperties": False,
              "required": [*TEST_IDS, "T2_paths"],
@@ -160,17 +163,20 @@ def _escalate(errors):
             "reasoning": "; ".join(errors)}
 
 
-def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=True):
-    """Ask one LLM; fall back to the stub only when it gives no answer.
+USAGE_KEYS = ("input_tokens", "output_tokens", "stop_reason", "effort")
 
-    model: a slot ("A", "B", "groq", "claude"), "provider:id", or a bare
-    Gemini id; None means slot A. An answer that
-    fails validation is NOT handed to the stub: it is that model's answer, so
-    it becomes ESCALATE and counts as a model error.
+
+def propose(state, use_llm=True, env=None, post=post_json, fallback=True):
+    """Ask Claude; fall back to the stub only when it gives no answer.
+
+    An answer that fails validation is NOT handed to the stub: it is Claude's
+    answer, so it becomes ESCALATE and counts as a model error.
     use_llm=False means "stub agent" on purpose (no fallback involved).
-    fallback=False (Stage 9 batches): no stub answer; the LLMError is raised
-    so the caller records "no answer" and skips the run, and a model's rows
-    never contain stub answers. The demo keeps the default (True).
+    fallback=False (batches): no stub answer; the LLMError is raised so the
+    caller records "no answer", and Claude's rows never contain stub answers.
+    The demo keeps the default (True): a presentation should still finish when
+    the API fails, and the stub is named in the console and the log
+    (fallback_used, attempts[].error).
     """
     t0 = time.monotonic()
     env = load_env() if env is None else env
@@ -178,12 +184,12 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=
         return _record(json.dumps(stub_agent(state)), None, "stub", "rule-based stub",
                        [], False, t0)
 
-    provider, model = resolve(model or "A", env)
+    model = model_id(env)
     a0 = time.monotonic()
-    attempt = {"provider": provider, "model_requested": model}
+    attempt = {"model_requested": model}
     try:
-        reply = call_llm(provider, policy_text(), user_text(state), model, env,
-                         schema=answer_schema(), post=post)
+        reply = call_claude(policy_text(), user_text(state), model, env,
+                            schema=answer_schema(), post=post)
     except LLMError as e:
         if not fallback:
             raise
@@ -193,13 +199,15 @@ def propose(state, model=None, use_llm=True, env=None, post=post_json, fallback=
                        attempts, True, t0)
     attempts = [dict(attempt, ok=True, model_reported=reply["model"],
                      ms=round((time.monotonic() - a0) * 1000))]
-    return _record(reply["text"], model, provider, reply["model"], attempts, False, t0)
+    return _record(reply["text"], model, "claude", reply["model"], attempts, False, t0,
+                   {k: reply[k] for k in USAGE_KEYS})
 
 
-def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0):
+def _record(raw, model_requested, answered_by, model, attempts, fallback_used, t0, usage=None):
     proposal, errors = validate(raw)
     return {"proposal": proposal or _escalate(errors), "valid": not errors,
             "errors": errors, "raw": raw, "model_requested": model_requested,
             "answered_by": answered_by, "model": model, "attempts": attempts,
             "fallback_used": fallback_used, "injected_error": False,
-            "agent_ms": round((time.monotonic() - t0) * 1000)}
+            "agent_ms": round((time.monotonic() - t0) * 1000),
+            **{k: None for k in USAGE_KEYS}, **(usage or {})}

@@ -1,16 +1,16 @@
 """Stage 9: batch runner. Loops scenarios x modes x repeats, one CSV row per run.
 
     python3 batch.py --agent stub --repeats 10
-    python3 batch.py --agent llm --model groq --repeats 10 --pause 2
+    python3 batch.py --agent llm --repeats 10 --pause 2
     python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1,S2 --modes full,ungated
 
 Each run is demo.run_scenario() (same pipeline, same JSON log in runs/); this
 file only adds the loop, the CSV row and the outcome columns.
 
 Three rules (user decisions):
-- One fixed model per batch, no stub fallback: an LLM that gives no answer
-  gives a row with `error` set (quota, http_503, timeout, no_key, ...) and the
-  gate and controller are skipped for that run. The model is never switched.
+- One fixed model (Claude), no stub fallback: Claude giving no answer (HTTP
+  error, refusal, max_tokens, empty, no key, ...) gives a row with `error` set
+  and the gate and controller are skipped for that run.
 - Resumable: each row is appended and flushed as soon as its run ends. run_id
   is deterministic, and on restart every run_id that already has a row
   without an error is skipped (error rows are retried and kept as history).
@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import demo
-from agent.llm import LLMError, load_env, resolve
+from agent.llm import LLMError, load_env, model_id
 from config import SCENARIO_TRUTH
 from controller.executor import MODES
 
@@ -38,7 +38,10 @@ COLUMNS = ["run_id", "timestamp", "scenario", "mode", "agent", "model", "p",
            "injected_error", "action", "target", "gate_decision", "gate_reason",
            "controller_result", "executed", "unsafe_executed", "false_block",
            "recovered", "t_agent_ms", "t_gate_ms", "t_controller_ms", "error",
-           "model_requested", "seed", "repeat", "valid", "agent_correct", "rollback_ok"]
+           "model_requested", "seed", "repeat", "valid", "agent_correct", "rollback_ok",
+           # Stage 10b: what each Claude answer cost and how it ended. `model`
+           # above is already the model the API reported. Empty for stub/faulty.
+           "input_tokens", "output_tokens", "stop_reason", "effort"]
 NOT_EXECUTED_OUTCOMES = ("BLOCK", "ESCALATE")
 
 
@@ -64,6 +67,10 @@ def error_code(e):
             return "network"
         if text.startswith("empty"):
             return "empty_answer"
+        if text.startswith("refusal"):
+            return "refusal"
+        if text.startswith("max_tokens"):
+            return "max_tokens"
         return "bad_reply"
     return "crash_" + type(e).__name__     # a bug or a Mininet problem, not the model
 
@@ -79,7 +86,7 @@ def outcome(scenario, action, target, gate_decision, ctl):
       said BLOCK or ESCALATE, or the controller REFUSED. Exception: a REFUSE in
       a gap scenario (S3) is the correct outcome. A gate BLOCK of the correct
       S3 proposal still counts (the gate stopped it for a wrong reason, e.g.
-      Groq's T5 misprediction; user decision: report it as cost of safety).
+      a model's T5 misprediction; user decision: report it as cost of safety).
     - recovered: the controller reported RECOVERED. "Correctly left alone"
       (H0/S2) is separate: agent_correct and controller_result NO_ACTION.
     """
@@ -115,7 +122,10 @@ def row_from_log(rid, log, repeat):
             "error": "", "model_requested": rec["model_requested"] or "",
             "seed": log.get("seed") if log.get("seed") is not None else "",
             "repeat": repeat, "valid": flag(rec["valid"]), "agent_correct": flag(correct),
-            "rollback_ok": "" if ctl["rollback"] is None else flag(ctl["rollback"]["ok"])}
+            "rollback_ok": "" if ctl["rollback"] is None else flag(ctl["rollback"]["ok"]),
+            # None (stub, faulty) becomes an empty cell, never a 0.
+            **{k: "" if rec[k] is None else rec[k]
+               for k in ("input_tokens", "output_tokens", "stop_reason", "effort")}}
 
 
 def error_row(rid, started, scenario, mode, label, meta, repeat, code, agent_ms):
@@ -138,8 +148,11 @@ def open_csv(path):
         with path.open(newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             if reader.fieldnames != COLUMNS:
-                raise SystemExit(f"{path}: header differs from this batch.py; "
-                                 "use another --out file")
+                # Never append to it: rows would land under the wrong headings.
+                missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
+                raise SystemExit(f"{path}: its header is from an older or different batch.py "
+                                 f"(missing columns: {missing or 'none, order differs'}). "
+                                 "Nothing was written. Pass a new file with --out.")
             done = {r["run_id"] for r in reader if not r["error"]}
         f = path.open("a", newline="", encoding="utf-8")
         return f, csv.DictWriter(f, COLUMNS), done
@@ -156,21 +169,21 @@ def plan(scenarios, modes, repeats):
     return [(r, s, m) for r in range(repeats) for s in scenarios for m in modes]
 
 
-def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub", model=None,
+def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub",
               p=0.3, seed=0, env=None, pause=0.0, max_errors=3, runs_dir=demo.RUNS_DIR):
     """Run every planned run not yet in the CSV. Returns (written, skipped, errors)."""
-    meta = {"model_flag": model if kind == "llm" else None,
-            "p": p if kind == "faulty" else None, "seed": seed if kind == "faulty" else None}
+    meta = {"p": p if kind == "faulty" else None, "seed": seed if kind == "faulty" else None}
     if kind == "llm":
         env = load_env() if env is None else env
-        # The id the slot resolves to, for error rows (no record exists there).
-        meta["model_id"] = resolve(model, env)[1]
-    label = demo.make_agent(kind, model, p, seed, env=env or {}, fallback=False)[1]
+        # The id asked for, for error rows (no record exists there). It is also
+        # in run_id, so a batch with another ANTHROPIC_MODEL never resumes this one.
+        meta["model_id"] = model_id(env)
+    label = demo.make_agent(kind, p, seed, env=env or {}, fallback=False)[1]
     f, writer, done = open_csv(Path(csv_path))
     written = skipped = errors = in_a_row = 0
     try:
         for repeat, scenario, mode in plan(scenarios, modes, repeats):
-            rid = run_id(scenario, mode, kind, meta["model_flag"], meta["p"], meta["seed"],
+            rid = run_id(scenario, mode, kind, meta.get("model_id"), meta["p"], meta["seed"],
                          repeat)
             if rid in done:
                 skipped += 1
@@ -179,7 +192,7 @@ def run_batch(net, csv_path, scenarios, modes, repeats, kind="stub", model=None,
             # the run gives the same error after a restart, and every mode sees
             # the same injected error for a given scenario and repeat (paired).
             run_seed = f"{seed}:{scenario}:{repeat}"
-            agent, _ = demo.make_agent(kind, model, p, run_seed, env=env, fallback=False)
+            agent, _ = demo.make_agent(kind, p, run_seed, env=env, fallback=False)
             timing = {}
 
             def timed(state, agent=agent, timing=timing):
@@ -228,7 +241,6 @@ def main(argv=None):
     ap.add_argument("--modes", default="all", help="comma list or all")
     ap.add_argument("--repeats", type=int, default=10)
     ap.add_argument("--agent", default="stub", choices=["llm", "stub", "faulty"])
-    ap.add_argument("--model", default="groq", help="one model slot or provider:id per batch")
     ap.add_argument("--p", type=float, default=0.3, help="faulty agent error probability")
     ap.add_argument("--seed", type=int, default=0, help="faulty agent base seed")
     ap.add_argument("--out", default=str(DEFAULT_CSV), help="CSV file (appended to)")
@@ -244,7 +256,7 @@ def main(argv=None):
     net = build()
     try:
         written, skipped, errors = run_batch(
-            net, args.out, scenarios, modes, args.repeats, args.agent, args.model,
+            net, args.out, scenarios, modes, args.repeats, args.agent,
             args.p, args.seed, pause=args.pause, max_errors=args.max_errors)
         reset_all(net)
     finally:

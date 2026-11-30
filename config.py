@@ -14,6 +14,12 @@ TARGET_LOSS_MAX_PCT = 2.0     # the path we reroute TO must be ~0% (<=1 of 50 pr
 
 ACTIONS = ("REROUTE", "DO_NOTHING", "ESCALATE")
 
+# Claude's thinking effort, sent with every request and logged with every run.
+# "medium" is Haiku 5.5's default, written out so the run does not depend on
+# that default. The user fixes the final value after the Stage 14 pilot and
+# changes it only between experiment series.
+CLAUDE_EFFORT = "medium"
+
 # Which gate tests "matter" for each action. Only a wrong prediction on one of
 # these can block a proposal; wrong predictions on other tests are logged as
 # warnings. Fixed here so the gate never picks tests after seeing results.
