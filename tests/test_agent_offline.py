@@ -175,7 +175,7 @@ def test_claude_request_schema_no_temperature_and_text_blocks_only():
     assert "SECRET-C" not in seen["url"] and "SECRET-C" not in json.dumps(body)
     assert not {"temperature", "top_p", "top_k"} & set(body)   # rejected by current Claude models
     assert body["model"] == "claude-haiku-5-5"
-    assert body["output_config"]["effort"] == CLAUDE_EFFORT == "medium"
+    assert body["output_config"]["effort"] == CLAUDE_EFFORT == "low"
     assert body["output_config"]["format"] == {"type": "json_schema", "schema": answer_schema()}
     assert r["answered_by"] == "claude" and r["valid"] and not r["fallback_used"]
     assert r["raw"] == json.dumps(GOOD)              # the thinking block is not the answer

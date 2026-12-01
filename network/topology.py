@@ -17,7 +17,7 @@ unit-tested on a machine without Mininet.
 # from network.topology.
 from topology_data import (ACCESS_LINKS, DECISION_ROUTERS, DEFAULT_PATH,  # noqa: F401,E402
                            FIXED_ROUTES, HOST_A_IP, HOST_A_NET, HOST_B_IP,
-                           HOST_B_NET, LINKS, NODES, PATHS, ROUTERS)
+                           HOST_B_NET, LINKS, NODES, PATHS, ROUTERS, path_routes)
 
 
 def intf(node, peer):
@@ -51,8 +51,27 @@ def build():
             net[node].cmd(f"ip addr add {ip}/24 dev {ifname}")
     for r in ROUTERS:
         net[r].cmd("sysctl -qw net.ipv4.ip_forward=1")
+    pin_neighbours(net)
     install_routes(net, DEFAULT_PATH)
     return net
+
+
+def pin_neighbours(net):
+    """Permanent ARP entries on both ends of every link (user decision, Stage 12).
+
+    Why: with dynamic ARP, the first probe across a lossy link must resolve the
+    peer's MAC over that same link; the request is lost ~half the time at 30%
+    loss each way, the kernel retries only after ~1 s, and a 10-ping probe can
+    end with 0 replies on a link that works (measured live: T2 BROKEN in 3/20
+    cold trials, also with one retry). Pinned entries take address resolution
+    out of every probe (T2, T5, telemetry, post-check), so results do not depend
+    on cache state. A stated simplification: real networks resolve dynamically.
+    """
+    for a, ip_a, b, ip_b in LINKS.values():
+        for node, peer, peer_ip in ((a, b, ip_b), (b, a, ip_a)):
+            mac = net[peer].cmd(f"cat /sys/class/net/{intf(peer, node)}/address").strip()
+            net[node].cmd(f"ip neigh replace {peer_ip} lladdr {mac} "
+                          f"dev {intf(node, peer)} nud permanent")
 
 
 def install_routes(net, path):
@@ -69,9 +88,10 @@ def set_path(net, path):
     This is the building block the controller uses to execute a REROUTE;
     network/ itself never decides when to call it.
     """
-    p = PATHS[path]
-    out = [net[r].cmd(f"ip route replace {dest} via {p[f'{r}_via']}")
-           for r, dest in DECISION_ROUTERS.items()]
+    # Every decision route on this path, in both directions (a router in the
+    # middle of a grid needs a forward and a return route).
+    out = [net[r].cmd(f"ip route replace {dest} via {via}")
+           for r, dest, via in path_routes(path)]
     return "".join(out).strip()
 
 
@@ -81,6 +101,20 @@ def link_down(net, link):
     """Take both ends of a link down, as if the cable were pulled."""
     a, _, b, _ = LINKS[link]
     net.configLinkStatus(a, b, "down")
+
+
+def router_links(router):
+    """Every link that touches `router`, in table order."""
+    return [l for l, (a, _, b, _) in LINKS.items() if router in (a, b)]
+
+
+def node_down(net, router):
+    """Router failure = every link of the router down, so its neighbours lose
+    carrier, as with a crashed box. Limit: the router's own namespace keeps
+    running, so telemetry can still read its (now empty or stale) routes; a
+    really dead router would not answer at all. reset_all brings it back."""
+    for link in router_links(router):
+        link_down(net, link)
 
 
 def link_loss(net, link, pct):
@@ -94,14 +128,27 @@ def link_loss(net, link, pct):
 
 
 def reset_all(net):
-    """Undo every fault and restore the primary path.
+    """Undo every fault and go back to the state build() leaves: decision
+    routes only on the default path.
 
     Bringing a link down makes the kernel delete static routes that used it,
     and bringing it up again does not restore them, so routes are reinstalled.
+    Decision routes are deleted first: routers OFF the default path otherwise
+    kept the previous scenario's reroute (seen live on mesh8 in Stage 12: r5
+    was "none" in H0 but "p2" after S1), so a scenario's telemetry and path
+    resolution depended on which scenario ran before it.
+    Neighbour (ARP) caches are flushed and the permanent entries pinned again:
+    taking a link down can drop its entries, and any learned ones would make the
+    next scenario's start state depend on the previous one (see pin_neighbours).
     """
     for link in LINKS:
         a, _, b, _ = LINKS[link]
         net.configLinkStatus(a, b, "up")
         for node, ifname in link_intfs(link):
             net[node].cmd(f"tc qdisc del dev {ifname} root 2>/dev/null")
+            net[node].cmd(f"ip neigh flush dev {ifname}")
+    for r, dests in DECISION_ROUTERS.items():
+        for d in dests:
+            net[r].cmd(f"ip route del {d} 2>/dev/null")
+    pin_neighbours(net)
     install_routes(net, DEFAULT_PATH)

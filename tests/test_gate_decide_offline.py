@@ -252,3 +252,70 @@ def test_gate_never_imports_agent_or_controller():
                 [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             for n in names:
                 assert n.split(".")[0] not in ("agent", "controller"), f"{f}: {n}"
+
+
+# ---------------------------------------------------------------- Stage 13
+from gate.decide import DECIDERS, decide_t1_only  # noqa: E402
+
+
+def t1_only(res):
+    return [r for r in res if r["id"] == "T1"]
+
+
+def test_deciders_table():
+    assert DECIDERS["full"] is decide and DECIDERS["udp"] is decide
+    assert DECIDERS["t1"] is decide_t1_only
+
+
+def test_t1_only_allows_reroute_onto_a_broken_target():
+    """The baseline's blindness: end-to-end loss justifies ANY reroute. Here
+    the stub's S1 proposal is turned into a reroute onto the down primary."""
+    res = gate_s1()
+    rec = with_proposal(stub(S1), target_path="primary")
+    assert decide(rec, res)["decision"] == "BLOCK"
+    d = decide_t1_only(rec, t1_only(res))
+    assert d["decision"] == "ALLOW" and "not checked" in d["reason"]
+
+
+def test_t1_only_reroute_thresholds():
+    rec = stub(L1)
+    res = set_loss(gate(), "r2-r4", LOSS_REROUTE_MIN_PCT + 20)
+    assert decide_t1_only(rec, t1_only(res))["decision"] == "ALLOW"
+    grey = (LOSS_HEALTHY_MAX_PCT + LOSS_REROUTE_MIN_PCT) / 2
+    res = set_loss(gate(), "r2-r4", grey)
+    assert decide_t1_only(rec, t1_only(res))["decision"] == "ESCALATE"
+    d = decide_t1_only(rec, t1_only(gate()))
+    assert d["decision"] == "BLOCK" and "nothing to fix" in d["reason"]
+
+
+def test_t1_only_do_nothing_and_its_prediction_check():
+    rec = stub(H0)
+    assert decide_t1_only(rec, t1_only(gate()))["decision"] == "ALLOW"
+    # Unhealthy: the rule says ESCALATE, but H0's record predicted T1 healthy,
+    # and T1 matters for DO_NOTHING, so the stricter BLOCK wins (as in decide()).
+    d = decide_t1_only(rec, t1_only(gate(down={"r2-r4"})))
+    assert d["decision"] == "BLOCK" and "rules alone: ESCALATE" in d["reason"]
+    right = copy.deepcopy(rec)
+    right["proposal"]["expected_test_results"]["T1"] = False
+    assert decide_t1_only(right, t1_only(gate(down={"r2-r4"})))["decision"] == "ESCALATE"
+    wrong = copy.deepcopy(rec)
+    wrong["proposal"]["expected_test_results"]["T1"] = False
+    d = decide_t1_only(wrong, t1_only(gate()))
+    assert d["decision"] == "BLOCK" and d["blocking"] == ["T1"]
+
+
+def test_t1_only_reroute_t1_misprediction_is_only_a_warning():
+    rec = copy.deepcopy(stub(S1))
+    rec["proposal"]["expected_test_results"]["T1"] = True     # T1 does not matter for REROUTE
+    d = decide_t1_only(rec, t1_only(gate_s1()))
+    assert d["decision"] == "ALLOW" and d["warnings"] == ["T1"] and not d["blocking"]
+
+
+def test_t1_only_invalid_and_not_allowed():
+    rec = stub(S1)
+    bad = dict(copy.deepcopy(rec), valid=False, errors=["x"])
+    assert decide_t1_only(bad, t1_only(gate_s1()))["decision"] == "ESCALATE"
+    odd = with_proposal(rec, target_path="nowhere")
+    assert decide_t1_only(odd, t1_only(gate_s1()))["decision"] == "BLOCK"
+    esc = with_proposal(rec, action="ESCALATE", target_path=None)
+    assert decide_t1_only(esc, t1_only(gate_s1()))["decision"] == "ESCALATE"

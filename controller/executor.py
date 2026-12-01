@@ -21,8 +21,9 @@ import time
 
 from config import LOSS_HEALTHY_MAX_PCT
 from network.probes import ping
-from network.topology import DECISION_ROUTERS, HOST_B_IP, PATHS, set_path
+from network.topology import HOST_B_IP, PATHS, set_path
 from telemetry.state import digest, read_links_routes, relevant_fields
+from topology_data import path_decision_routers, resolve_path
 
 MODES = ("ungated", "gate-only", "full")
 # Same probe size as the gate's T5: 50 pings see a 30% loss clearly, and a
@@ -72,7 +73,8 @@ def postcheck(net, target, loss_before):
     e2e = ping(net["hostA"], HOST_B_IP, count=POSTCHECK_PINGS, interval=0.02)
     after = e2e["loss_pct"]
     problems = []
-    if any(p != target for p in routes.values()):
+    # Only routers on the target path count; others may hold stale routes.
+    if any(target not in routes[r].split("+") for r in path_decision_routers(target)):
         problems.append(f"routes {routes} not all on {target}")
     if after > LOSS_HEALTHY_MAX_PCT:
         problems.append(f"loss {after}% > {LOSS_HEALTHY_MAX_PCT}%")
@@ -87,14 +89,15 @@ def rollback(net, before):
     """Put traffic back on the path it used before the failed reroute.
 
     `before` is the decision routers' routes read just before executing. The previous path
-    is the first known one (r1's, else r4's: r4's route vanishes when its link goes down).
+    is the one the known routes name (a router with no route is skipped: r4's route
+    vanishes when its link goes down).
     A route through a link that is still down cannot be re-added, so a router
     that had no route before ends up with none again: that is the old state.
     The post-check result is kept unchanged by the caller, so the harm of the
     executed action stays visible in the log (the ablation needs it).
     """
     t0 = time.monotonic()
-    prev = next((before[r] for r in DECISION_ROUTERS if before[r] in PATHS), None)
+    prev = resolve_path(before)
     if prev is None:
         return {"to": None, "output": "", "routes": before, "ok": False,
                 "loss_pct": None, "ms": round((time.monotonic() - t0) * 1000),
@@ -102,7 +105,10 @@ def rollback(net, before):
     output = set_path(net, prev)
     routes = {r: v["path"] for r, v in read_links_routes(net)["routes"].items()}
     e2e = ping(net["hostA"], HOST_B_IP, count=20, interval=0.02)
-    return {"to": prev, "output": output, "routes": routes, "ok": routes == before,
+    # Compare only the routers on the restored path: the failed path's other
+    # routers keep their routes, but no traffic reaches them.
+    restored = all(routes[r] == before[r] for r in path_decision_routers(prev))
+    return {"to": prev, "output": output, "routes": routes, "ok": restored,
             "loss_pct": e2e["loss_pct"], "ms": round((time.monotonic() - t0) * 1000),
             "note": ""}
 

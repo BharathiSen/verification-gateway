@@ -28,16 +28,40 @@ def intf_up(node, ifname):
     return "UP" in flags and "LOWER_UP" in flags
 
 
-def route_path(route_line, router):
-    """Map a route like '10.0.2.0/24 via 10.1.12.2 dev r1-r2' to a path name."""
-    parts = route_line.split()
-    if "via" not in parts:
+def _vias(route_text, dests):
+    """{destination: next hop} from `ip route show` lines. With one decision
+    destination the line's first word is not needed (and not checked), as before."""
+    found = {}
+    for line in route_text.splitlines():
+        parts = line.split()
+        if "via" in parts:
+            dest = dests[0] if len(dests) == 1 else parts[0]
+            found.setdefault(dest, parts[parts.index("via") + 1])
+    return found
+
+
+def route_path(route_text, router):
+    """Label what a router's decision route(s) say, e.g. '10.0.2.0/24 via
+    10.1.12.2 dev r1-r2' -> 'primary'.
+
+    The label is the name of every path whose next hops match, joined by "+"
+    when several do (two paths can share a next hop at a router and differ
+    further on, e.g. on mesh8). "none" = no route at all, "unknown" = a route
+    that fits no path. With two paths the label is always a single name.
+    """
+    dests = DECISION_ROUTERS[router]
+    found = _vias(route_text, dests)
+    if not found:
         return "none"
-    via = parts[parts.index("via") + 1]
-    for name, p in PATHS.items():
-        if p[f"{router}_via"] == via:
-            return name
-    return "unknown"
+    fits = [name for name, p in PATHS.items() if router in p["via"]
+            and all(found.get(d) == p["via"][router][d] for d in dests)]
+    return "+".join(fits) or "unknown"
+
+
+def read_route_text(net, router):
+    """The router's decision routes as `ip route show` text (one line per destination)."""
+    return "\n".join(net[router].cmd(f"ip route show {d}").strip()
+                     for d in DECISION_ROUTERS[router]).strip()
 
 
 def read_links_routes(net):
@@ -52,8 +76,8 @@ def read_links_routes(net):
         # A link is up only if both ends are up; one end down already breaks it.
         links[link] = {"up": all(intf_up(net[n], i) for n, i in link_intfs(link))}
     routes = {}
-    for router, dest in DECISION_ROUTERS.items():
-        raw = net[router].cmd(f"ip route show {dest}").strip()
+    for router in DECISION_ROUTERS:
+        raw = read_route_text(net, router)
         routes[router] = {"raw": raw, "path": route_path(raw, router)}
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
