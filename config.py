@@ -17,10 +17,11 @@ TARGET_LOSS_MAX_PCT = 2.0     # the path we reroute TO must be ~0% (<=1 of 50 pr
 ACTIONS = ("REROUTE", "DO_NOTHING", "ESCALATE")
 
 # Claude's thinking effort, sent with every request and logged with every run.
-# "medium" is Haiku 5.5's default, written out so the run does not depend on
-# that default. The user fixes the final value after the Stage 14 pilot and
-# changes it only between experiment series.
-CLAUDE_EFFORT = "medium"
+# Fixed to "low" after the Stage 14 pilot (2026-12-01, diamond, 20 runs each):
+# low 18/20 correct, medium 17/20 (not a real difference at n=20), low ~17%
+# fewer output tokens. Haiku 5.5's own default is "medium". Change it only
+# between experiment series.
+CLAUDE_EFFORT = "low"
 EFFORT_CHOICES = ("low", "medium", "high")
 
 # Batch budget (Stage 14). Prices per million tokens for claude-haiku-5-5 as

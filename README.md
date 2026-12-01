@@ -140,7 +140,7 @@ package 2.3.0.
    ANTHROPIC_MODEL=     # optional; default claude-haiku-5-5
    ```
 
-   The thinking effort is `CLAUDE_EFFORT` in `config.py` (now `"medium"`). If Claude gives
+   The thinking effort is `CLAUDE_EFFORT` in `config.py` (`"low"`, fixed after the Stage 14 pilot). If Claude gives
    no answer (no key, HTTP error, refusal, answer cut off at `max_tokens`, empty answer),
    `demo.py` lets the rule-based stub answer and says so in the console and the run log;
    `batch.py` never does: it writes an error row instead.
@@ -388,12 +388,10 @@ Stdlib only. Error rows are left out of every rate and counted separately.
   (S1/S3) some models predict T5 = fail, but T5 skips down links and passes. T5 matters for
   REROUTE, so the gate blocks a correct fix. This is reported as a false block (cost of
   safety); the rule was not tuned after seeing the error.
-- **Claude has not been run live yet.** Claude Haiku 5.5 is the only LLM, and no real
-  API call has ever succeeded: an earlier attempt failed with HTTP 400 "credit balance is
-  too low". Only offline tests (fake HTTP) check the request shape, the JSON schema and the
-  refusal / `max_tokens` / empty-answer handling. Token use, cost, answer quality and the
-  thinking effort (`CLAUDE_EFFORT`, now `"medium"`, to be fixed after a pilot) are unknown
-  until the first live run.
+- **One LLM, small live sample so far.** Claude Haiku 5.5 is the only LLM. It first ran live
+  on 2026-12-01 (Stage 14 smoke call and a 40-run pilot on the diamond: 0 errors, every answer
+  valid). The thinking effort (`CLAUDE_EFFORT`, `"low"`) was chosen from that pilot. Results
+  for mesh8/grid16 come from the Stage 14 batch; the held-out scenarios are not run yet.
 - **Claude is not temperature 0.** Current Claude models reject sampling parameters, so
   repeated runs can differ.
 - **Older logs came from other models.** Some files in `runs/` (and the 2026-11-25 batch

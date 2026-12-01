@@ -376,15 +376,15 @@ def via_real_call(monkeypatch, reply):
 
 def test_effort_is_sent_logged_and_part_of_run_id(tmp_path, monkeypatch):
     seen = via_real_call(monkeypatch, claude_reply(json.dumps(GOOD)))
-    out, res = go(tmp_path, kind="llm", env=KEY, effort="low")
-    assert res == (1, 0, 0) and seen["body"]["output_config"]["effort"] == "low"
+    out, res = go(tmp_path, kind="llm", env=KEY, effort="medium")
+    assert res == (1, 0, 0) and seen["body"]["output_config"]["effort"] == "medium"
     x = rows(out)[0]
-    assert x["effort"] == "low" and x["run_id"].endswith("|topology=diamond|effort=low")
-    # The default effort is another run: a pilot at "low" never resumes a "medium" batch.
+    assert x["effort"] == "medium" and x["run_id"].endswith("|topology=diamond|effort=medium")
+    # The default effort (config, "low") is another run: a pilot row never resumes it.
     out, res = go(tmp_path, kind="llm", env=KEY)
     assert res == (1, 0, 0)
-    assert seen["body"]["output_config"]["effort"] == config.CLAUDE_EFFORT
-    assert [x["effort"] for x in rows(out)] == ["low", config.CLAUDE_EFFORT]
+    assert seen["body"]["output_config"]["effort"] == config.CLAUDE_EFFORT == "low"
+    assert [x["effort"] for x in rows(out)] == ["medium", "low"]
 
 
 def test_budget_stops_before_the_next_run_and_counts_rows_on_resume(tmp_path, monkeypatch,
