@@ -181,7 +181,7 @@ python3 demo.py [--scenario <name>|all|held-out] [--agent llm|stub|faulty]
 Examples:
 
 ```
-python3 demo.py --scenario S1 --agent llm        # needs ANTHROPIC_API_KEY; not run live yet
+python3 demo.py --scenario S1 --agent llm        # needs ANTHROPIC_API_KEY in .env
 python3 demo.py --scenario all --agent stub --mode gate-only
 python3 demo.py --scenario S2 --agent faulty --p 1 --seed 0 --mode ungated
 python3 demo.py --scenario L1 --inject-during-gap
