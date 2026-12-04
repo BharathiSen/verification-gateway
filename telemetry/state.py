@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from network.probes import ping
 from network.topology import DECISION_ROUTERS, HOST_B_IP, LINKS, PATHS, link_intfs
+from topology_data import route_labels, split_routes
 
 
 def intf_up(node, ifname):
@@ -68,7 +69,7 @@ def read_links_routes(net):
     """Link up/down and the decision routers' routes only: no probes, a few milliseconds.
 
     The controller's re-check needs only these discrete facts, so it calls
-    this directly instead of collect_state, which would also spend ~2 s on an
+    this directly instead of collect_state, which would also spend seconds on an
     end-to-end ping and widen the gap between the re-check and the execution.
     """
     links = {}
@@ -86,20 +87,31 @@ def read_links_routes(net):
     }
 
 
-def collect_state(net, ping_count=10):
-    """Return one JSON-serialisable dict describing the network right now."""
+def collect_state(net, ping_count=50):
+    """Return one JSON-serialisable dict describing the network right now.
+
+    Stage 15: 50 end-to-end pings (was 10), as many as the gate's T5. Under L1
+    the 10-ping loss ranged 10-100% against T5's 46-58%, so probe noise was
+    mixed into the agent's accuracy. Costs ~8 s more per run under loss, ~1 s
+    when healthy. Alternative: keep 10: comparable with batch v2, but noisy.
+    """
     t0 = time.monotonic()
     lr = read_links_routes(net)
     e2e = ping(net["hostA"], HOST_B_IP, count=ping_count)
-    # Same key order as before the split, so the JSON the agent sees in its
-    # prompt is unchanged from earlier stages.
+    # Stage 15: the agent sees which path is in use by the gate's own T3 rule,
+    # and the routers off that path in a field of their own (topology_data.
+    # split_routes says why). Only the agent's view changes: the snapshot digest
+    # reads the labels of all decision routers from both fields (relevant_fields).
+    in_use, on_path, off_path = split_routes(lr["routes"])
     return {
         "timestamp": lr["timestamp"],
         "links": lr["links"],
         "end_to_end": {"src": "hostA", "dst": HOST_B_IP, "loss_pct": e2e["loss_pct"],
                        "avg_ms": e2e["avg_ms"], "sent": e2e["sent"],
                        "received": e2e["received"]},
-        "routes": lr["routes"],
+        "path_in_use": in_use,
+        "routes": on_path,
+        "off_path_routes": off_path,
         "collect_ms": round((time.monotonic() - t0) * 1000),
     }
 
@@ -112,9 +124,13 @@ def relevant_fields(state, links=None):
     `links` narrows the comparison to the links a particular fix depends on.
     """
     chosen = links if links is not None else list(state["links"])
+    labels = route_labels(state)
     return {
         "links": {l: state["links"][l]["up"] for l in sorted(chosen)},
-        "routes": {r: state["routes"][r]["path"] for r in DECISION_ROUTERS},
+        # Both route fields: the split is for the agent's eyes only, so a
+        # collect_state snapshot and a read_links_routes re-check digest the
+        # same facts.
+        "routes": {r: labels[r] for r in DECISION_ROUTERS},
     }
 
 

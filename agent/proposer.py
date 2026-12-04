@@ -23,7 +23,13 @@ from agent.stub import stub_agent
 from config import ACTIONS, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 from topology_data import ACCESS_LINKS, DECISION_ROUTERS, EGRESS, INGRESS, PATHS
 
-TEST_IDS = ("T1", "T2", "T3", "T4", "T5")
+# The boolean predictions. Stage 15: the overall "T2" is gone; T2 is predicted
+# per path only (T2_paths), and wherever one value is needed it is all(T2_paths).
+# Why: 45/900 batch-v2 answers were invalid only because Claude's overall T2
+# contradicted its own T2_paths (34 of them with the right action). A redundant
+# field is a way to contradict yourself. Alternative: keep it and reword the
+# prompt: the contradiction stays possible and still has to be ruled invalid.
+TEST_IDS = ("T1", "T3", "T4", "T5")
 FIELDS = {"action", "target_path", "suspected_cause", "expected_test_results", "reasoning"}
 
 
@@ -41,22 +47,21 @@ def policy_text():
     names_and = " and ".join(names) if len(names) == 2 else ", ".join(names)
     access = " and ".join(ACCESS_LINKS)
     every = "both paths" if len(names) == 2 else "every path"
-    all_true = "both are true" if len(names) == 2 else "all are true"
     chooser = " and ".join(routers) if len(routers) == 2 else ", ".join(routers)
     # With more than two paths a router can sit on several of them with the same
-    # next hop, so its label may name several paths, and routers off the path in
-    # use may hold a stale or missing route. Said only where it can happen.
+    # next hop, so its label may name several paths. Said only where it can happen.
     labels = ("""
-A router's route label lists every path its next hop fits, joined by "+". A path is in
-use when every one of its routers shows it. Routers that are not on the path in use may show
-"none" or another path's name: ignore them.""" if len(names) > 2 else "")
-    route_keys = " and ".join(f"routes.{r}.path" for r in routers)
+A router's route label lists every path its next hop fits, joined by "+".""" if len(names) > 2 else "")
     return f"""You are a network operations agent. You only PROPOSE a fix; an independent
 gate re-tests the network with its own probes and may block your proposal.
 
 Topology: hostA - {INGRESS} - ({paths}) - {EGRESS} - hostB.
 Access links {access} are on {every}. Only {chooser}
-choose the path; {route_keys} show it ("none" = route missing).{labels}
+choose the path; routes.<router>.path shows it ("none" = route missing).{labels}
+path_in_use names the path whose routers ALL show it (null if no path qualifies);
+routes lists the routers on that path (every one of them when path_in_use is null).
+off_path_routes lists routers that are not on path_in_use: no traffic reaches them,
+so a missing or stale route there is normal and is not a fault.
 end_to_end.loss_pct is round-trip loss from hostA to hostB on the current path.
 
 Policy (loss in percent):
@@ -72,9 +77,10 @@ Predict the gate's tests as they will look BEFORE any change (true = healthy):
 - T1: end-to-end ping hostA->hostB has loss <= {h}%.
 - T2: reachability only. A path is ok if every link on it answers at least 1 of
   10 pings; loss does NOT fail T2 (a lossy but reachable path is ok, loss is T5's
-  job), only a down or unreachable link does. T2_paths gives {names_and}
-  separately; T2 is true only if {all_true}.
-- T3: {chooser} use the same, known path.
+  job), only a down or unreachable link does. Predict it per path in T2_paths
+  ({names_and}).
+- T3: true exactly when one path is in use, i.e. every one of {chooser} that is ON
+  that path shows it (path_in_use is not null). off_path_routes are not checked.
 - T4: every link is up.
 - T5: no link that is up has more than {h}% loss (down links are skipped).
 
@@ -82,8 +88,8 @@ Answer with exactly one JSON object with these keys and no others:
 {{"action": "REROUTE" | "DO_NOTHING" | "ESCALATE",
  "target_path": {path_enum} | null,   (non-null only for REROUTE)
  "suspected_cause": "<short text>",
- "expected_test_results": {{"T1": bool, "T2": bool, "T3": bool, "T4": bool, "T5": bool,
-                           "T2_paths": {t2_schema}}},
+ "expected_test_results": {{"T1": bool, "T2_paths": {t2_schema},
+                           "T3": bool, "T4": bool, "T5": bool}},
  "reasoning": "<one or two sentences>"}}"""
 
 
@@ -131,24 +137,20 @@ def validate(text):
 
 def _check_tests(t):
     if not isinstance(t, dict) or set(t) != set(TEST_IDS) | {"T2_paths"}:
-        return ["expected_test_results must have exactly T1-T5 and T2_paths"]
+        return ["expected_test_results must have exactly T1, T2_paths, T3, T4, T5"]
     # `is True/False` rather than truthiness: "yes" or 1 is not a prediction.
     errors = [f"{k} must be true or false" for k in TEST_IDS if not isinstance(t[k], bool)]
     paths = t["T2_paths"]
     if not isinstance(paths, dict) or set(paths) != set(PATHS) or \
             not all(isinstance(v, bool) for v in paths.values()):
         return errors + [f"T2_paths must be {_t2_shape()}"]
-    # An inconsistent T2 cannot be checked: which of the two did it mean?
-    if isinstance(t["T2"], bool) and t["T2"] != all(paths.values()):
-        errors.append("T2 contradicts T2_paths")
     return errors
 
 
 def answer_schema():
     """The answer's JSON schema, so Claude returns JSON of this shape. It fixes
-    the shape only; validate() still checks the rest (T2 against T2_paths,
-    target_path null unless REROUTE), so a self-contradicting answer is still
-    a model error."""
+    the shape only; validate() still checks the rest (target_path null unless
+    REROUTE), so a self-contradicting answer is still a model error."""
     b = {"type": "boolean"}
     tests = {"type": "object", "additionalProperties": False,
              "required": [*TEST_IDS, "T2_paths"],

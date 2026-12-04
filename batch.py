@@ -59,7 +59,10 @@ COLUMNS = ["run_id", "timestamp", "scenario", "mode", "agent", "model", "p",
            "gate",
            # Stage 14: which topology the run used (diamond, mesh8, grid16).
            # Also in run_id, so the same scenario on two sizes never collides.
-           "topology"]
+           "topology",
+           # Stage 15: agent_correct also requires a valid format; this one judges
+           # only the action/target of the raw answer (demo.raw_action_correct).
+           "raw_action_correct"]
 NOT_EXECUTED_OUTCOMES = ("BLOCK", "ESCALATE")
 # One batch at a time: the lock file lives with the run logs (gitignored).
 LOCK_PATH = demo.RUNS_DIR / "batch.lock"
@@ -157,7 +160,8 @@ def row_from_log(rid, log, repeat):
             # None (stub, faulty) becomes an empty cell, never a 0.
             **{k: "" if rec[k] is None else rec[k]
                for k in ("input_tokens", "output_tokens", "stop_reason", "effort")},
-            "gate": log["gate"]["variant"], "topology": log["topology"]}
+            "gate": log["gate"]["variant"], "topology": log["topology"],
+            "raw_action_correct": flag(demo.raw_action_correct(SCENARIO_TRUTH[log["scenario"]], rec))}
 
 
 def error_row(rid, started, scenario, mode, label, meta, repeat, code, agent_ms):

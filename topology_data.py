@@ -230,3 +230,33 @@ def resolve_path(labels, strict=False, topo=None):
         if ok:
             found.append(p)
     return found[0] if len(found) == 1 else None
+
+
+def path_in_use(labels, topo=None):
+    """The gate's T3 rule (gate/oam.py t3_route), shared so telemetry shows the
+    agent exactly what T3 measures: the one path whose decision routers ALL
+    name it (strict), else None."""
+    return resolve_path(labels, strict=True, topo=topo)
+
+
+def split_routes(routes, topo=None):
+    """(path_in_use, on-path routes, off-path routes) from {router: {"path", ...}}.
+
+    Stage 15: on mesh8 the off-path router r5 shows "none", and Claude read that
+    as a T3 failure (160/173 mesh8 misses cite r5) although the prompt said to
+    ignore such routers. A separate, labelled field is structure instead of an
+    instruction. With no path in use, every router stays in "on-path": we cannot
+    say which routers are off it. Alternative: hide off-path routers entirely:
+    simpler, but N2 (a failed off-path router) would lose information.
+    """
+    t = topo or _t
+    cur = path_in_use({r: v["path"] for r, v in routes.items()}, t)
+    on = set(path_decision_routers(cur, t)) if cur else set(routes)
+    return (cur, {r: v for r, v in routes.items() if r in on},
+            {r: v for r, v in routes.items() if r not in on})
+
+
+def route_labels(state):
+    """{router: label} for every decision router, from a telemetry state whether
+    its routes are split (collect_state) or not (read_links_routes)."""
+    return {r: v["path"] for r, v in {**state["routes"], **state.get("off_path_routes", {})}.items()}

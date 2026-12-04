@@ -15,7 +15,7 @@ from agent.proposer import answer_schema, policy_text, propose, validate
 from agent.stub import FaultyAgent, stub_agent
 from config import CLAUDE_EFFORT, LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT, TARGET_LOSS_MAX_PCT
 from network.topology import LINKS, PATHS
-from topology_data import ACCESS_LINKS
+from topology_data import ACCESS_LINKS, split_routes
 from telemetry.state import collect_state
 from tests.test_telemetry_offline import FakeNet as TelemetryFakeNet
 
@@ -27,12 +27,14 @@ ROUTES = {"primary": ("10.0.2.0/24 via 10.1.12.2 dev r1-r2", "10.0.1.0/24 via 10
 def sample(down=(), loss=0.0, r1="primary", r4="primary"):
     """One telemetry sample, as collect_state would return it."""
     received = round(10 * (1 - loss / 100))
+    # Split the way collect_state splits them (Stage 15).
+    in_use, on_path, off_path = split_routes({"r1": {"raw": ROUTES[r1][0], "path": r1},
+                                              "r4": {"raw": ROUTES[r4][1], "path": r4}})
     return {"timestamp": "2026-11-22T10:00:00.000+00:00",
             "links": {l: {"up": l not in down} for l in LINKS},
             "end_to_end": {"src": "hostA", "dst": "10.0.2.10", "loss_pct": loss,
                            "avg_ms": 0.2 if received else None, "sent": 10, "received": received},
-            "routes": {"r1": {"raw": ROUTES[r1][0], "path": r1},
-                       "r4": {"raw": ROUTES[r4][1], "path": r4}},
+            "path_in_use": in_use, "routes": on_path, "off_path_routes": off_path,
             "collect_ms": 9100}
 
 
@@ -86,15 +88,17 @@ def test_stub_predictions_match_gate_pattern():
     # Same patterns the gate's own tests produced in Stage 3 (live 4/4).
     def tests(state):
         t = stub_agent(state)["expected_test_results"]
-        return [t[k] for k in ("T1", "T2", "T3", "T4", "T5")]
+        return [all(t["T2_paths"].values()) if k == "T2" else t[k]
+                for k in ("T1", "T2", "T3", "T4", "T5")]
     assert tests(H0) == [True] * 5
     assert tests(S2) == [True, False, True, False, True]
     assert tests(L1) == [False, True, True, True, False]
+    assert "T2" not in stub_agent(H0)["expected_test_results"]     # per path only (Stage 15)
     assert stub_agent(S1)["expected_test_results"]["T2_paths"] == {"primary": False, "backup": True}
 
 
 GOOD = {"action": "REROUTE", "target_path": "backup", "suspected_cause": "r2-r4 down",
-        "expected_test_results": {"T1": False, "T2": False, "T3": False, "T4": False, "T5": True,
+        "expected_test_results": {"T1": False, "T3": False, "T4": False, "T5": True,
                                   "T2_paths": {"primary": False, "backup": True}},
         "reasoning": "primary broken, backup up"}
 
@@ -118,8 +122,11 @@ def changed(**kw):
     (changed(action="DO_NOTHING"), "must be null"),
     (changed(suspected_cause=""), "suspected_cause"),
     (changed(expected_test_results=dict(GOOD["expected_test_results"], T1="pass")), "T1 must be"),
-    (changed(expected_test_results=dict(GOOD["expected_test_results"], T2=True)), "contradicts"),
-    (changed(expected_test_results={"T1": True}), "exactly T1-T5"),
+    # Stage 15: an overall T2 is now an unknown key, not a second opinion.
+    (changed(expected_test_results=dict(GOOD["expected_test_results"], T2=True)), "exactly T1, T2_paths"),
+    (changed(expected_test_results={"T1": True}), "exactly T1, T2_paths"),
+    (changed(expected_test_results=dict(GOOD["expected_test_results"],
+                                        T2_paths={"primary": False})), "T2_paths must be"),
 ])
 def test_validate_rejects(text, fragment):
     proposal, errors = validate(text)
@@ -272,11 +279,31 @@ def test_invalid_answer_escalates_without_stub():
 
 
 def test_claude_schema_does_not_hide_semantic_errors():
-    # The schema fixes the shape only: T2 contradicting T2_paths stays invalid.
-    bad = json.loads(json.dumps(GOOD))
-    bad["expected_test_results"]["T2"] = not bad["expected_test_results"]["T2"]
+    # The schema fixes the shape only: a target on a non-REROUTE stays invalid.
+    bad = dict(GOOD, action="DO_NOTHING")
     r = propose(S1, env=KEY, post=capture_post(claude_reply(json.dumps(bad)))[0])
-    assert not r["valid"] and "T2 contradicts T2_paths" in r["errors"]
+    assert not r["valid"] and "target_path must be null for DO_NOTHING" in r["errors"]
+
+
+def test_schema_has_no_overall_t2():
+    # Stage 15 fix 1: 45/900 batch-v2 answers were invalid only because the
+    # overall T2 contradicted T2_paths. The field is gone from schema and prompt.
+    tests = answer_schema()["properties"]["expected_test_results"]
+    assert "T2" not in tests["properties"] and "T2" not in tests["required"]
+    assert set(tests["required"]) == {"T1", "T2_paths", "T3", "T4", "T5"}
+    assert '"T2": bool' not in policy_text() and "T2 is true only if" not in policy_text()
+    # The batch-v2 failure shape (T2_paths mixed) is now a valid answer.
+    ok, errors = validate(json.dumps(GOOD))
+    assert errors == [] and ok["expected_test_results"]["T2_paths"]["primary"] is False
+
+
+def test_prompt_t3_line_names_path_in_use_and_off_path_routes():
+    # Stage 15 fix 2: the T3 line says what the gate measures (strict rule),
+    # and the off-path routers have their own, explained field.
+    text = policy_text()
+    assert "path_in_use is not null" in text and "off_path_routes are not checked" in text
+    assert "is normal and is not a fault" in text
+    assert "ignore them" not in text                         # the instruction that failed
 
 
 def test_schema_matches_the_validator():

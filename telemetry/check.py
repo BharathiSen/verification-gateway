@@ -22,7 +22,8 @@ def report(name, ok, detail=""):
 def show(label, snap):
     s = snap["state"]
     print(f"\n--- {label}  digest={snap['digest']}  collect={s['collect_ms']} ms")
-    print(json.dumps({k: s[k] for k in ("timestamp", "links", "end_to_end", "routes")}, indent=2))
+    print(json.dumps({k: s[k] for k in ("timestamp", "links", "end_to_end",
+                                       "path_in_use", "routes", "off_path_routes")}, indent=2))
 
 
 def main():

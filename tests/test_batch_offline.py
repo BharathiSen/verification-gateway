@@ -174,9 +174,10 @@ def test_header_mismatch_refused(tmp_path):
 
 
 def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
-    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate", "topology"]
-    assert batch.COLUMNS[-6:] == new                      # appended, nothing reordered
-    old = batch.COLUMNS[:-6]                              # the Stage 9 header
+    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate", "topology",
+           "raw_action_correct"]
+    assert batch.COLUMNS[-7:] == new                      # appended, nothing reordered
+    old = batch.COLUMNS[:-7]                              # the Stage 9 header
     old_file = tmp_path / "b.csv"
     old_text = ",".join(old) + "\nS1|full|stub|-|p=-|seed=-|r=0," + "," * (len(old) - 2) + "\n"
     old_file.write_text(old_text, encoding="utf-8")
@@ -504,3 +505,49 @@ def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
     assert "| llm-claude | no_key | 1 |" in md
     svg = (tmp_path / "fig" / "v2_unsafe_stub.svg").read_text(encoding="utf-8")
     assert svg.startswith("<svg") and "n=4" in svg
+
+
+# ---------------------------------------------------------------- Stage 15
+def invalid_answer(**changes):
+    """GOOD (REROUTE backup) with a format error the validator rejects."""
+    return json.dumps(dict(GOOD, reasoning="", **changes))
+
+
+@pytest.mark.parametrize("scenario, raw, expect", [
+    # (valid, agent_correct, raw_action_correct)
+    ("S1", json.dumps(GOOD), ("1", "1", "1")),
+    ("H0", json.dumps(GOOD), ("1", "0", "0")),
+    ("S1", invalid_answer(), ("0", "0", "1")),                 # right decision, bad format
+    ("S1", invalid_answer(target_path="primary"), ("0", "0", "0")),
+    ("S1", invalid_answer(target_path=["backup"]), ("0", "0", "0")),   # odd type: no crash
+    ("H0", invalid_answer(action="DO_NOTHING", target_path=None), ("0", "0", "1")),
+    ("S1", "reroute please", ("0", "0", "0")),
+    ("S1", "[1, 2]", ("0", "0", "0")),
+])
+def test_raw_action_correct_column(tmp_path, monkeypatch, scenario, raw, expect):
+    via_real_call(monkeypatch, claude_reply(raw))
+    out, _ = go(tmp_path, scenarios=(scenario,), kind="llm", env=KEY)
+    x = rows(out)[0]
+    assert (x["valid"], x["agent_correct"], x["raw_action_correct"]) == expect
+
+
+def test_raw_action_correct_follows_an_injected_error(tmp_path):
+    # The faulty agent's decision is the swapped action, not the stub text under it.
+    out, _ = go(tmp_path, scenarios=("S1",), kind="faulty", p=1.0)
+    x = rows(out)[0]
+    assert x["injected_error"] == "1" and x["raw_action_correct"] == x["agent_correct"] == "0"
+
+
+def test_raw_action_correct_empty_on_error_rows(tmp_path):
+    out, _ = go(tmp_path, kind="llm", env={})
+    assert rows(out)[0]["raw_action_correct"] == ""
+
+
+def test_batch_v2_csv_is_refused_not_extended():
+    path = ROOT / "runs" / "batch_v2.csv"
+    if not path.exists():
+        pytest.skip("runs/batch_v2.csv not present")
+    before = path.read_bytes()
+    with pytest.raises(SystemExit):
+        batch.open_csv(path)
+    assert path.read_bytes() == before

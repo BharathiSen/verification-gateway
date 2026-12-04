@@ -15,7 +15,7 @@ from config import LOSS_HEALTHY_MAX_PCT as LOSS_OK_PCT
 from network.probes import ping, udp_probe, udp_responders
 from network.topology import DECISION_ROUTERS, HOST_B_IP, LINKS, NODES, PATHS, link_intfs
 from telemetry.state import intf_up, read_route_text, route_path
-from topology_data import resolve_path
+from topology_data import path_in_use
 
 # "passed" in T1/T5 means loss at or below the healthy threshold from config.
 # T5 reports the raw per-link loss too, so the Stage 5 decision can apply the
@@ -79,8 +79,9 @@ def t3_route(net):
     t0 = time.monotonic()
     used = {r: route_path(read_route_text(net, r), r) for r in DECISION_ROUTERS}
     # strict: every decision router on the path in use must name it (routers off
-    # that path may hold stale routes and are ignored).
-    ok = resolve_path(used, strict=True) is not None
+    # that path may hold stale routes and are ignored). Same function telemetry
+    # uses for the agent's path_in_use (Stage 15), so the two cannot drift.
+    ok = path_in_use(used) is not None
     return _result("T3", "route check " + "/".join(used), ok, used,
                    " ".join(f"{r}={p}" for r, p in used.items()), t0)
 

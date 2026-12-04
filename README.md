@@ -44,7 +44,7 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 | Module | Job | Key file |
 |---|---|---|
 | `network/` | Diamond topology, `set_path`, fault injector (`link_down`, `link_loss`, `reset_all`) | `network/topology.py` |
-| `telemetry/` | Link up/down, 10-ping end-to-end loss, r1/r4 routes, snapshot digest | `telemetry/state.py` |
+| `telemetry/` | Link up/down, 50-ping end-to-end loss, the path in use and the routers' routes (off-path ones listed apart), snapshot digest | `telemetry/state.py` |
 | `agent/` | Builds the policy prompt, asks Claude, validates its JSON strictly; rule-based stub and faulty agent | `agent/proposer.py`, `agent/llm.py`, `agent/stub.py` |
 | `gate/` | OAM tests T1–T5, then the decision from the fixed rules in `config.py` | `gate/oam.py`, `gate/decide.py` |
 | `controller/` | Re-check, execute, post-check, rollback; the three modes | `controller/executor.py` |
@@ -343,12 +343,14 @@ python3 batch.py --agent faulty --p 1 --gate t1 --modes gate-only,full --out run
 ```
 
 One CSV row per run. Claude giving no answer gives an error row (`error` = `http_4xx`,
-`refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The last four
-columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
+`refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The four
+usage columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
 response and are empty for stub and faulty rows; `model` is the model id the API
-reported. The last column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
+reported. The next column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
 in ungated mode), then `topology`; both are also part of `run_id` (and, for Claude, the
-effort). If the `--out` file already exists with an older header (for example
+effort). Last is `raw_action_correct`: whether the action and target in the raw answer
+match the truth even when the answer is invalid (`agent_correct` also needs a valid
+format). If the `--out` file already exists with an older header (for example
 `runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
 `--out` file.
 
@@ -378,10 +380,10 @@ Stdlib only. Error rows are left out of every rate and counted separately.
   as unreachable (measured: T2 BROKEN in 3 of 20 trials at 30% loss each way). Real
   networks resolve addresses dynamically; this setup leaves that effect out on purpose.
 
-- **Telemetry loss is noisy under L1.** The agent sees a 10-ping end-to-end loss. Under
-  L1 it has ranged from 10% to 100% across runs while the gate's 50-ping T5 measured
-  roughly 44–62%. One run fell into the 5–10% grey zone and the stub escalated. Raising the
-  probe to 50 pings is an open question.
+- **Telemetry loss is a sample.** The agent sees a 50-ping end-to-end loss (10 pings up to
+  batch v2, where under L1 it ranged from 10% to 100% while the gate's 50-ping T5 measured
+  roughly 44–62%). Later batches therefore differ from batch v2 in probe count as well as
+  in the agent prompt.
 - **Gate latency.** One gate run takes about 8–10 s, mostly T5 (50 pings per link) and T2.
   This cost is kept and reported, not hidden.
 - **Correct fixes blocked on a T5 misprediction, on purpose.** On link-down scenarios

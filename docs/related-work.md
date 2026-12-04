@@ -65,9 +65,9 @@ emulated network, and it reports the cost of safety as false blocks and added la
 8. Y. Huang et al., "Large Language Models for Networking: Applications, Enabling Techniques, and Challenges," IEEE Network, vol. 39, no. 1, 2025. doi:10.1109/MNET.2024.3435752
 9. P. Hamadanian, B. Arzani, S. Fouladi et al., "A Holistic View of AI-driven Network Incident Management," in Proc. ACM HotNets, 2023. doi:10.1145/3626111.3628176
 10. C. Wang, M. Scazzariello, A. Farshin et al., "NetConfEval: Can LLMs Facilitate Network Configuration?," Proc. ACM Netw., vol. 2, 2024. doi:10.1145/3656296
-11. R. Mondal, A. Tang, R. Beckett, T. Millstein, G. Varghese, "What do LLMs need to Synthesize Correct Router Configurations?," in Proc. ACM HotNets, 2023. (DOI to confirm)
-12. Z. Wang et al., "Intent-Driven Network Management with Multi-Agent LLMs: The Confucius Framework," in Proc. ACM SIGCOMM, 2025, pp. 347-362. (DOI to confirm)
-13. Y. Zhou, K. Hsieh, S. K. Mani, S. Kandula, Z. Liu, "MeshAgent: Enabling Reliable Network Management with Large Language Models," in Proc. ACM SIGMETRICS, 2026. (DOI to confirm)
+11. R. Mondal, A. Tang, R. Beckett, T. Millstein, G. Varghese, "What do LLMs need to Synthesize Correct Router Configurations?," in Proc. ACM HotNets, 2023, pp. 189-195. doi:10.1145/3626111.3628194
+12. Z. Wang et al., "Intent-Driven Network Management with Multi-Agent LLMs: The Confucius Framework," in Proc. ACM SIGCOMM, 2025, pp. 347-362. doi:10.1145/3718958.3750537
+13. Y. Zhou, K. Hsieh, S. K. Mani, S. Kandula, Z. Liu, "MeshAgent: Enabling Reliable Network Management with Large Language Models," Proc. ACM Meas. Anal. Comput. Syst., vol. 9, 2025. doi:10.1145/3771567
 14. O. G. Lira, O. M. Caicedo, N. L. S. da Fonseca, "Large Language Models for Zero Touch Network Configuration Management," IEEE Commun. Mag., vol. 63, no. 7, 2025. doi:10.1109/MCOM.001.2400368
 15. A. Mekrache, A. Ksentini, C. Verikoukis, "Intent-Based Management of Next-Generation Networks: an LLM-Centric Approach," IEEE Network, vol. 38, no. 5, pp. 29-36, 2024. doi:10.1109/MNET.2024.3420120
 16. K. Dzeparoska, A. Leon-Garcia, "KPI Assurance and LLMs for Intent-Based Management," in Proc. IEEE/IFIP NOMS, 2025. doi:10.1109/NOMS57970.2025.11073595

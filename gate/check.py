@@ -38,7 +38,9 @@ CONDITIONS = [
 
 def record(action, target, expected, paths):
     """A valid agent record whose predictions are the expected gate pattern."""
+    # The agent predicts T2 per path only (Stage 15), so the overall value is dropped.
     tests = dict(zip(("T1", "T2", "T3", "T4", "T5"), expected), T2_paths=paths)
+    del tests["T2"]
     return {"proposal": {"action": action, "target_path": target, "suspected_cause": "check",
                          "expected_test_results": tests, "reasoning": "live gate check"},
             "valid": True, "errors": []}

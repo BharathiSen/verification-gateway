@@ -80,9 +80,9 @@ def compare(expected, t, action, cur):
     for tid in ("T1", "T3", "T4", "T5"):
         if expected[tid] != t[tid]["passed"]:
             out.append(_mismatch(tid, expected[tid], t[tid]["passed"], tid in matter))
-    # T2 is judged per path. The aggregate T2 is the AND of the two paths on
-    # both sides (the agent's schema enforces it), so comparing it too would
-    # only log every T2 mismatch twice.
+    # T2 is judged per path. Since Stage 15 the agent predicts no overall T2
+    # (it was all(T2_paths) anyway and only invited self-contradiction); the
+    # per-path comparison below covers every case the overall value could.
     for path in PATHS:
         pred, meas = expected["T2_paths"][path], t["T2"]["measured"][path]["ok"]
         if pred == meas:

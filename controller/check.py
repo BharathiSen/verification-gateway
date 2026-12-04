@@ -17,6 +17,7 @@ from gate.decide import decide
 from gate.oam import run_all
 from network.topology import build, link_down, link_loss, reset_all
 from telemetry.state import collect_state, take_snapshot
+from topology_data import route_labels
 
 NOTHING = lambda net: None  # noqa: E731
 
@@ -42,7 +43,7 @@ CASES = [
 def record_from(results, action, target):
     """A valid record whose predictions equal what the gate measured."""
     t = {r["id"]: r for r in results}
-    tests = {i: t[i]["passed"] for i in ("T1", "T2", "T3", "T4", "T5")}
+    tests = {i: t[i]["passed"] for i in ("T1", "T3", "T4", "T5")}   # T2: per path only
     tests["T2_paths"] = {p: v["ok"] for p, v in t["T2"]["measured"].items()}
     return {"proposal": {"action": action, "target_path": target, "suspected_cause": "check",
                          "expected_test_results": tests, "reasoning": "live controller check"},
@@ -61,7 +62,7 @@ def run_case(net, name, mode, fault, gap, action, target, want_gate, want_result
     s = snap["state"]
     print(f"\n=== {name} [{mode}]  {action} {target or ''}".rstrip())
     print(f"  [SNAPSHOT] digest={snap['digest']} e2e loss={s['end_to_end']['loss_pct']}% "
-          f"r1={s['routes']['r1']['path']} r4={s['routes']['r4']['path']} "
+          f"r1={route_labels(s)['r1']} r4={route_labels(s)['r4']} "
           f"down={[l for l, v in s['links'].items() if not v['up']]}")
 
     gate_result, ok = None, True
