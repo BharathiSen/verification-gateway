@@ -549,12 +549,33 @@ def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
     assert ">5%<" in dev_svg or ">10%<" in dev_svg                            # round tick steps
 
 
+def test_curves_cumulative_unsafe_and_gate_time_cdf(tmp_path):
+    import figures
+    held = [dict(cmp_row("llm-claude", "ungated", "none", unsafe=u), timestamp=f"2026-12-05T10:0{i}")
+            for i, u in enumerate((0, 1, 1))]
+    held += [dict(cmp_row("llm-claude", "full", "full"), timestamp="2026-12-05T11:00"),
+             dict(cmp_row("llm-claude", "full", "full", error="timeout"), timestamp="2026-12-05T11:01")]
+    dev = [dict(cmp_row("faulty", "full", g), t_gate_ms=ms) for g, ms in
+           (("t1", "1500"), ("t1", "500"), ("full", "21000"), ("udp", "22000"), ("full", ""))]
+    assert figures.cumulative(held, "llm-claude", "ungated") == [(0, 0), (1, 0), (2, 1), (3, 2)]
+    assert figures.cumulative(held, "llm-claude", "full") == [(0, 0), (1, 0)]      # error row left out
+    assert figures.ecdf(dev, "full/t1") == [(0.5, 0.5), (1.5, 1.0)]
+    assert figures.ecdf(dev, "full") == [(21.0, 1.0)]                              # no gate time: left out
+    paths = figures.curves(held, dev, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["curve_cumulative_unsafe_heldout.svg",
+                                             "curve_gate_time_cdf_dev.svg"]
+    svg = (tmp_path / "fig" / "curve_gate_time_cdf_dev.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "<polyline" in svg and "Ping-only gate (t1)" in svg
+    assert ">1 s<" in svg and ">10 s<" in svg                                   # log x axis
+
+
 def test_comparison_cli_is_optional(tmp_path, monkeypatch):
     # Without --heldout the command writes only the v2 outputs, as before.
     import figures
     called = []
     monkeypatch.setattr(figures, "figures", lambda rows, out: [])
     monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or [])
+    monkeypatch.setattr(figures, "curves", lambda *a: [])
     out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
     assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f")]) == 0 and not called
     assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f"),

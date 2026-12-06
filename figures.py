@@ -243,6 +243,110 @@ def comparison(heldout, dev, out_dir):
     return written + [path]
 
 
+# ------------------------------------------------------------------ curves
+# Line charts asked for by the user (2026-12-06), from the same rows, no new runs:
+# the benefit (cumulative unsafe executions as runs accumulate) and the cost
+# (distribution of gate time). One colour per configuration in every curve.
+CMP_COLOUR = {"ungated": PALETTE[0], "full/t1": PALETTE[1], "full/udp": PALETTE[2],
+              "gate-only": PALETTE[3], "full": PALETTE[6]}
+
+
+def good(rows, agent=None, config=None):
+    return [r for r in rows if not r["error"] and (agent is None or r["agent"] == agent)
+            and (config is None or config_of(r) == config)]
+
+
+def cumulative(rows, agent, config):
+    """[(runs so far, unsafe executions so far)] in execution order, from (0, 0)."""
+    pts, total = [(0, 0)], 0
+    for i, r in enumerate(sorted(good(rows, agent, config), key=lambda r: r["timestamp"]), 1):
+        total += r["unsafe_executed"] == "1"
+        pts.append((i, total))
+    return pts
+
+
+def ecdf(rows, config):
+    """Empirical CDF of gate time (s): [(seconds, share of runs at or below)]."""
+    s = sorted(int(r["t_gate_ms"]) / 1000 for r in good(rows, config=config)
+               if r["t_gate_ms"] not in ("", "0", "None"))
+    return [(x, (i + 1) / len(s)) for i, x in enumerate(s)]
+
+
+def line_svg(title, note, xlabel, ylabel, series, xrange, yticks, fmtx, fmty, xticks, xlog=False,
+             labels=()):
+    """Step curves. series: [(label, points, colour, dashed)]. xrange = (lo, hi);
+    yticks = tick values (last = top); xticks = tick values on the x axis.
+    labels: [(x, y, text, colour)] written at data coordinates (e.g. a curve on 0).
+    Values below xrange[0] are drawn at xrange[0] (say so in the note)."""
+    W, H, L, R, T, B = 760, 400, 70, 20, 50, 50
+    pw, ph = W - L - R, H - T - B
+    tx = (lambda v: math.log10(v)) if xlog else (lambda v: v)          # noqa: E731
+    x0, x1 = tx(xrange[0]), tx(xrange[1])
+    X = lambda v: L + pw * (tx(max(v, xrange[0])) - x0) / (x1 - x0)    # noqa: E731
+    Y = lambda v: T + ph * (1 - v / yticks[-1])                         # noqa: E731
+    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
+         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
+         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
+         f'<text x="{L}" y="18" font-size="15" fill="{INK}">{title}</text>',
+         f'<text x="{L}" y="36" font-size="11" fill="{MUTED}">{note}</text>']
+    for v in yticks:
+        s.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{GRID}"/>'
+                 f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">{fmty(v)}</text>')
+    for v in xticks:
+        s.append(f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{T}" y2="{T + ph}" stroke="{GRID}"/>'
+                 f'<text x="{X(v):.1f}" y="{T + ph + 16}" text-anchor="middle" fill="{MUTED}">'
+                 f'{fmtx(v)}</text>')
+    s.append(f'<text x="{L + pw / 2}" y="{H - 8}" text-anchor="middle" fill="{MUTED}">{xlabel}</text>'
+             f'<text transform="translate(16 {T + ph / 2}) rotate(-90)" text-anchor="middle" '
+             f'fill="{MUTED}">{ylabel}</text>'
+             f'<line x1="{L}" x2="{W - R}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{MUTED}"/>')
+    for i, (label, pts, colour, dashed) in enumerate(series):
+        if not pts:
+            continue
+        step = [pts[0]] + [p for a, b in zip(pts, pts[1:]) for p in ((b[0], a[1]), b)]
+        dash = ' stroke-dasharray="6 4"' if dashed else ""
+        s.append(f'<polyline fill="none" stroke="{colour}" stroke-width="2"{dash} points="'
+                 + " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in step) + f'"><title>{label}</title></polyline>')
+        ly = T + 14 + 18 * i                                         # legend, top left, inside
+        s.append(f'<line x1="{L + 12}" x2="{L + 40}" y1="{ly - 4}" y2="{ly - 4}" stroke="{colour}" '
+                 f'stroke-width="2"{dash}/><text x="{L + 46}" y="{ly}" fill="{INK}">{label}</text>')
+    for x, y, text, colour in labels:
+        s.append(f'<text x="{X(x):.1f}" y="{Y(y) - 6:.1f}" text-anchor="end" fill="{colour}">{text}</text>')
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def curves(heldout, dev, out_dir):
+    """Benefit: cumulative unsafe executions (held-out). Cost: gate time CDF (dev)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    series = [(f"{AGENT_NAMES[a]}, {CMP_LABELS[c]}", cumulative(heldout, a, c), CMP_COLOUR[c],
+               a == "faulty") for a in ("llm-claude", "faulty") for c in ("ungated", "full")]
+    xmax = max([p[-1][0] for _, p, _, _ in series] + [1])
+    ymax = 5 * max(1, math.ceil(max(p[-1][1] for _, p, _, _ in series) / 5))
+    ystep = 5 if ymax <= 30 else 10
+    fig1 = line_svg("Unsafe executions as runs accumulate, held-out set",
+                    "Runs in execution order, pooled over 3 topologies; paired: same proposals "
+                    "under both configurations", "runs", "unsafe executions (cumulative)", series,
+                    (0, xmax), list(range(0, ymax + 1, ystep)), str, str,
+                    list(range(0, xmax + 1, 20)),
+                    labels=[(xmax, 0, "VeriFix full: " + ", ".join(
+                        f"{p[-1][1]} of {p[-1][0]}" for lab, p, _, _ in series if "VeriFix" in lab)
+                        + " unsafe (Claude, faulty agent)", CMP_COLOUR["full"])])
+    configs = ("full/t1", "full/udp", "full")
+    series = [(CMP_LABELS[c], ecdf(dev, c), CMP_COLOUR[c], False) for c in configs]
+    fig2 = line_svg("Gate time per run: cumulative distribution, dev set",
+                    "Faulty agent, full mode, 3 topologies; t1 below 0.1 s (drawn at 0.1 s) = X2: "
+                    "host link down, ping fails at once",
+                    "gate time per run (log scale)", "share of runs", series, (0.1, 100),
+                    [0, 0.25, 0.5, 0.75, 1.0], lambda v: f"{v:g} s", lambda v: f"{100 * v:.0f}%",
+                    [0.1, 1, 10, 100], xlog=True)
+    written = []
+    for name, svg in (("curve_cumulative_unsafe_heldout", fig1), ("curve_gate_time_cdf_dev", fig2)):
+        path = out_dir / f"{name}.svg"
+        path.write_text(svg, encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def summary(rows):
     lines = ["# Batch v2 summary (generated by figures.py; do not edit by hand)", "",
              "Rates over runs without error; brackets = 95% Wilson interval.", "",
@@ -293,7 +397,8 @@ def main(argv=None):
         raise SystemExit("no rows in " + args.csv)
     paths = figures(rows, Path(args.out))
     if args.heldout:
-        paths += comparison(load([args.heldout]), load([args.baselines]), Path(args.out))
+        held, dev = load([args.heldout]), load([args.baselines])
+        paths += comparison(held, dev, Path(args.out)) + curves(held, dev, Path(args.out))
     for p in paths:
         print(f"[FIGURES] wrote {p}")
     return 0
