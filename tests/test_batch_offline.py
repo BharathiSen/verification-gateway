@@ -507,6 +507,12 @@ def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
     assert svg.startswith("<svg") and "n=4" in svg
 
 
+def table_rows(tables, title_part):
+    """Rows (as strings) of the one table whose title contains title_part."""
+    t, = [t for t in tables if title_part in t["title"]]
+    return [[str(c) for c in r] for r in t["rows"]]
+
+
 def cmp_row(agent, mode, gate, unsafe=0, false_block=0, error="", topology="diamond"):
     """The few columns figures.comparison reads."""
     return {"agent": agent, "mode": mode, "gate": gate, "topology": topology, "error": error,
@@ -528,17 +534,17 @@ def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
            cmp_row("faulty", "gate-only", "full", unsafe=1),                   # the re-check's value
            cmp_row("faulty", "gate-only", "t1", unsafe=1),                     # baseline gate alone: not compared
            cmp_row("llm-claude", "full", "full", unsafe=1)]                    # dev compares faulty only
-    paths = figures.comparison(held, dev, tmp_path / "fig")
-    assert sorted(p.name for p in paths) == ["cmp_dev_baselines.svg", "cmp_heldout.svg", "cmp_summary.md"]
-    md = (tmp_path / "fig" / "cmp_summary.md").read_text(encoding="utf-8")
+    paths, tables = figures.comparison(held, dev, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["cmp_dev_baselines.svg", "cmp_heldout.svg"]   # no .md
+    rows = table_rows(tables, "VeriFix vs baselines")
     # Pooled over the three topologies: 2 of 3 ungated Claude runs unsafe.
-    assert "| held-out | llm-claude | Execute-then-check [2] | 3 | 2/3 = 67% [21–94] | 0/3 = 0% [0–56] |" in md
-    assert "| held-out | llm-claude | VeriFix full | 2 | 0/2 = 0% [0–66] | 1/2 = 50% [9–91] |" in md
-    assert "| held-out | faulty | VeriFix gate only | 1 |" in md
-    assert "stub" not in md
-    assert "| dev | faulty | Ping-only gate (t1) | 1 | 1/1 = 100% [21–100] |" in md
-    assert "| dev | faulty | UDP-probe gate | 1 | 0/1 = 0% [0–79] |" in md
-    assert md.count("| dev |") == 5                                           # one row per compared config
+    assert ["held-out", "Claude", "Execute-then-check [2]", "3", "2/3 = 67% [21–94]", "0/3 = 0% [0–56]"] in rows
+    assert ["held-out", "Claude", "VeriFix full", "2", "0/2 = 0% [0–66]", "1/2 = 50% [9–91]"] in rows
+    assert ["held-out", "Faulty agent", "VeriFix gate only", "1"] in [r[:4] for r in rows]
+    assert not any("stub" in " ".join(r) for r in rows)
+    assert ["dev", "Faulty agent", "Ping-only gate (t1)", "1", "1/1 = 100% [21–100]"] in [r[:5] for r in rows]
+    assert ["dev", "Faulty agent", "UDP-probe gate", "1", "0/1 = 0% [0–79]"] in [r[:5] for r in rows]
+    assert sum(r[0] == "dev" for r in rows) == 5                              # one row per compared config
     svg = (tmp_path / "fig" / "cmp_heldout.svg").read_text(encoding="utf-8")
     assert svg.startswith("<svg") and "Execute-then-check [2]" in svg and "n=3" in svg
     # Held-out has no state change after the gate, so gate-only = full there: the
@@ -569,17 +575,72 @@ def test_curves_cumulative_unsafe_and_gate_time_cdf(tmp_path):
     assert ">1 s<" in svg and ">10 s<" in svg                                   # log x axis
 
 
+def paper_row(agent, mode, scenario, action, target="", correct=1, gate="full", decision="ALLOW",
+              unsafe=0, false_block=0, recovered=0, topology="diamond", **extra):
+    """The columns figures.paper reads; times in ms, tokens only for Claude."""
+    r = cmp_row(agent, mode, gate, unsafe=unsafe, false_block=false_block, topology=topology)
+    r.update(scenario=scenario, action=action, target=target, agent_correct=str(correct),
+             gate_decision="" if mode == "ungated" else decision, recovered=str(recovered),
+             valid="1", t_agent_ms="5000" if agent == "llm-claude" else "5", t_gate_ms="20000",
+             t_controller_ms="1000", timestamp="2026-12-05T10:00",
+             input_tokens="2000" if agent == "llm-claude" else "",
+             output_tokens="800" if agent == "llm-claude" else "")
+    r.update(extra)
+    return r
+
+
+def test_paper_tables_and_figures_from_rows(tmp_path):
+    import figures
+    held = [paper_row("llm-claude", "full", "S1h", "REROUTE", "backup", recovered=1),
+            paper_row("llm-claude", "full", "C1h", "REROUTE", "backup", correct=0, decision="BLOCK"),
+            paper_row("llm-claude", "full", "S1h", "ESCALATE", correct=0, decision="ESCALATE"),
+            paper_row("llm-claude", "full", "L1h", "REROUTE", "backup", decision="BLOCK", false_block=1),
+            paper_row("llm-claude", "ungated", "C1h", "REROUTE", "backup", correct=0, unsafe=1),
+            paper_row("faulty", "full", "X1h", "ESCALATE", decision="ESCALATE")]
+    dev_llm = [paper_row("llm-claude", "full", "S1", "REROUTE", "backup", recovered=1),
+               paper_row("llm-claude", "full", "S1", "", error="timeout")]          # error row: out
+    dev_faulty = [paper_row("faulty", "full", "S2", "REROUTE", "backup", correct=0, decision="BLOCK"),
+                  paper_row("faulty", "full", "S1", "REROUTE", "backup", gate="t1", unsafe=1)]  # baseline: out
+    paths, tables = figures.paper(held, dev_llm, dev_faulty, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["fig_heatmap_claude_accuracy.svg", "fig_safety_cost_tradeoff.svg"]
+    read = lambda n: (tmp_path / "fig" / n).read_text(encoding="utf-8")        # noqa: E731
+    conf = table_rows(tables, "gate as a filter")
+    # Held-out Claude, full mode: 2 wrong proposals, both stopped; 2 correct, 1 passed, 1 falsely stopped.
+    assert ["held-out", "Claude", "2", "2/2 = 100% [34–100]", "2", "1/2 = 50% [9–91]"] in conf
+    assert ["dev", "Faulty agent", "1", "1/1 = 100% [21–100]", "0", "–"] in conf   # t1 row left out
+    errs = [r[:3] for r in table_rows(tables, "wrong answers")]
+    assert ["held-out", "escalated although a clean reroute existed", "1"] in errs
+    assert ["held-out", "rerouted although no safe path existed", "2"] in errs  # full + ungated rows
+    scen = table_rows(tables, "scenarios")
+    assert any(r[0] == "N1h" for r in scen) and any("loss r2-r3 20" in " ".join(r) for r in scen)
+    assert ["grid16", "16", "26", "4"] in [r[:4] for r in table_rows(tables, "topologies")]
+    assert ["dev", "Claude", "1"] in [r[:3] for r in table_rows(tables, "cost")]   # error row not counted
+    # One HTML file holds every table, in paper order (setup, results, costs).
+    html = figures.tables_html(sorted(tables, key=lambda t: t["rank"]))
+    assert html.count("<table>") == 7 and html.index("Emulated topologies") < html.index("gate as a filter")
+    assert "Table I<br>" in html and "&lt;" not in html.split("<body>")[0]
+    heat = read("fig_heatmap_claude_accuracy.svg")
+    # All modes pooled: held-out S1h 1/2, C1h 0/2, L1h 1/1; dev S1 1/1 (error row out).
+    assert heat.startswith("<svg") and ">1/2<" in heat and ">0/2<" in heat and ">1/1<" in heat
+    assert "<circle" in read("fig_safety_cost_tradeoff.svg")
+
+
 def test_comparison_cli_is_optional(tmp_path, monkeypatch):
-    # Without --heldout the command writes only the v2 outputs, as before.
+    # Without --heldout the command writes only the v2 outputs, as before; with it,
+    # the tables go into ONE paper_tables.html and no Markdown file per table.
     import figures
     called = []
     monkeypatch.setattr(figures, "figures", lambda rows, out: [])
-    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or [])
+    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or (
+        [], [figures.table("T", "note", ["a"], [["1"]])]))
     monkeypatch.setattr(figures, "curves", lambda *a: [])
     out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
     assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f")]) == 0 and not called
+    assert not (tmp_path / "f" / "paper_tables.html").exists()
     assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f"),
                          "--heldout", str(out), "--baselines", str(out)]) == 0 and len(called) == 1
+    assert "<td>1</td>" in (tmp_path / "f" / "paper_tables.html").read_text(encoding="utf-8")
+    assert not list((tmp_path / "f").glob("*.md"))
 
 
 # ---------------------------------------------------------------- Stage 15
