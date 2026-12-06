@@ -370,28 +370,60 @@ format). If the `--out` file already exists with an older header (for example
   (default `config.BATCH_MAX_USD`). Re-run with a higher cap to resume.
 - **Effort:** `--effort low|medium|high` (default `config.CLAUDE_EFFORT`), logged per row.
 
-### Figures
+### Reproducing the paper's figures and tables
+
+Every figure and table in the paper is written by one command from four run CSVs. No network,
+no Mininet and no API key are needed for this step (stdlib Python only).
 
 ```
-python3 figures.py --csv runs/batch_v2.csv --out docs/figures
+python3 figures.py --heldout runs/heldout.csv --baselines runs/baselines_v3.csv --dev-llm runs/batch_v3.csv
 ```
 
-Regenerates every figure (`v2_unsafe_<agent>.svg`, `v2_false_block_<agent>.svg`,
-`v2_gate_latency_<agent>.svg`) and `v2_summary.md` (rates with 95% Wilson intervals, agent
-correctness per scenario, Claude token use and cost, error rows) from the CSV alone.
-Stdlib only. Error rows are left out of every rate and counted separately.
+Writes to `docs/figures/` (the default `--out`):
 
-Current figures (Claude Haiku 5.5, batch v2, 900 runs, effort `low`; see `v2_summary.md`
-for the rates with their intervals):
+| Output | Paper item |
+|---|---|
+| `paper_tables.html` | Tables I–VIII (open in a browser, copy into Word) |
+| `fig_heatmap_claude_accuracy.svg` | Claude's correct answers per scenario, dev and held-out |
+| `fig_safety_cost_tradeoff.svg` | Unsafe executions vs correct fixes blocked, dev set |
+| `cmp_heldout.svg`, `cmp_dev_baselines.svg` | VeriFix against the execute-then-check baseline and the t1 / udp gates |
+| `curve_cumulative_unsafe_heldout.svg` | Unsafe executions as runs accumulate, held-out |
+| `curve_gate_time_cdf_dev.svg` | Distribution of gate time per run, dev set |
 
-![Unsafe actions executed per topology and mode](docs/figures/v2_unsafe_llm-claude.svg)
+The topology diagrams (`topo_*.svg`) are drawn by hand and are not regenerated.
 
-![Correct fixes not applied (cost of safety)](docs/figures/v2_false_block_llm-claude.svg)
+Error rows are left out of every rate and counted separately. Rates carry 95% Wilson intervals.
 
-![Gate time per run](docs/figures/v2_gate_latency_llm-claude.svg)
+**Inputs.** The four CSVs are in `runs/`, which is git-ignored. A fresh clone has none of them:
+regenerate them with the commands below, or take the released copies (see the release note in
+`docs/PLAN.md`).
 
-The `.png` files in `docs/figures/` are from the older Groq batch (2026-11-28). Their provider
-is no longer in the code; they are kept as history only.
+- `runs/heldout.csv` (held-out evaluation, frozen code `aaed921`). For each topology, with
+  `VERIFIX_TOPOLOGY` set to `diamond`, `mesh8` or `grid16`:
+  ```
+  python3 batch.py --agent llm --effort low --max-usd 0.60 --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  python3 batch.py --agent stub --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  ```
+  Use `S1h,L1h,N1h,C1h,X1h` for `mesh8` and `grid16` (diamond has no N1h).
+- `runs/batch_v3.csv` (development Claude batch): `--agent llm --effort low --repeats 3 --max-usd 1.00`
+  with the default development scenarios.
+- `runs/baselines_v3.csv` (development baselines, faulty agent, `--p 0.3 --seed 0`, 3 repeats):
+  the full gate with all modes, then `--gate t1 --modes gate-only,full` and
+  `--gate udp --modes gate-only,full`, per topology.
+
+The parameters above are those recorded in `docs/PLAN.md` (Stages 17–18). The scripts that ran
+them were session scratch files, not kept in the repo, so check the flags against the CSV columns
+(`mode`, `gate`, `p`, `seed`, `repeats`) before citing a number.
+
+Live runs need Mininet, which runs in WSL as root, for example:
+```
+wsl -d Ubuntu-22.04 -u root -- bash -c "cd /mnt/c/Users/Admin/Projects/verification-gateway && VERIFIX_TOPOLOGY=diamond python3 batch.py --agent stub --repeats 10 --out runs/x.csv"
+```
+Claude runs also need `ANTHROPIC_API_KEY` in `.env` (see `.env.example`).
+
+The batch v2 charts (prompt v1) are not regenerated: pass `--csv runs/batch_v2.csv` only if you want
+them again, and they are not for the paper.
 
 ## Known limitations
 

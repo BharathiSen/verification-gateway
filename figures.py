@@ -649,8 +649,10 @@ def summary(rows):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--csv", default=str(ROOT / "runs" / "batch_v2.csv"),
-                    help="comma list of batch CSVs (same header)")
+    # Off unless asked: the batch v2 charts (prompt v1, known defects) were removed
+    # from docs/figures/, and a default would write them back on every paper run.
+    ap.add_argument("--csv", help="comma list of batch CSVs (same header): also writes the "
+                                  "v2 charts and summary (superseded; not for the paper)")
     ap.add_argument("--out", default=str(ROOT / "docs" / "figures"))
     ap.add_argument("--heldout", help="held-out CSV (runs/heldout.csv): also write the "
                                       "baseline comparison; needs --baselines")
@@ -662,10 +664,14 @@ def main(argv=None):
         ap.error("--dev-llm needs --heldout and --baselines")
     if bool(args.heldout) != bool(args.baselines):
         ap.error("--heldout and --baselines go together")
-    rows = load(args.csv.split(","))
-    if not rows:
-        raise SystemExit("no rows in " + args.csv)
-    paths = figures(rows, Path(args.out))
+    if not (args.csv or args.heldout):
+        ap.error("nothing to do: give --heldout, --baselines (and --dev-llm) for the paper outputs")
+    paths = []
+    if args.csv:
+        rows = load(args.csv.split(","))
+        if not rows:
+            raise SystemExit("no rows in " + args.csv)
+        paths = figures(rows, Path(args.out))
     if args.heldout:
         held, dev = load([args.heldout]), load([args.baselines])
         svgs, tables = comparison(held, dev, Path(args.out))
