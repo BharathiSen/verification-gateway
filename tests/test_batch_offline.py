@@ -507,6 +507,60 @@ def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
     assert svg.startswith("<svg") and "n=4" in svg
 
 
+def cmp_row(agent, mode, gate, unsafe=0, false_block=0, error="", topology="diamond"):
+    """The few columns figures.comparison reads."""
+    return {"agent": agent, "mode": mode, "gate": gate, "topology": topology, "error": error,
+            "unsafe_executed": "" if error else str(unsafe),
+            "false_block": "" if error else str(false_block)}
+
+
+def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
+    import figures
+    held = ([cmp_row("llm-claude", "ungated", "none", unsafe=1, topology=t) for t in ("diamond", "mesh8")]
+            + [cmp_row("llm-claude", "ungated", "none", topology="grid16"),
+               cmp_row("llm-claude", "full", "full", false_block=1),
+               cmp_row("llm-claude", "full", "full"),
+               cmp_row("llm-claude", "full", "full", error="timeout"),       # left out
+               cmp_row("faulty", "gate-only", "full"),
+               cmp_row("stub", "full", "full", unsafe=1)])                     # not in the figure
+    dev = [cmp_row("faulty", "ungated", "none", unsafe=1), cmp_row("faulty", "full", "t1", unsafe=1),
+           cmp_row("faulty", "full", "udp"), cmp_row("faulty", "full", "full"),
+           cmp_row("faulty", "gate-only", "full", unsafe=1),                   # the re-check's value
+           cmp_row("faulty", "gate-only", "t1", unsafe=1),                     # baseline gate alone: not compared
+           cmp_row("llm-claude", "full", "full", unsafe=1)]                    # dev compares faulty only
+    paths = figures.comparison(held, dev, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["cmp_dev_baselines.svg", "cmp_heldout.svg", "cmp_summary.md"]
+    md = (tmp_path / "fig" / "cmp_summary.md").read_text(encoding="utf-8")
+    # Pooled over the three topologies: 2 of 3 ungated Claude runs unsafe.
+    assert "| held-out | llm-claude | Execute-then-check [2] | 3 | 2/3 = 67% [21–94] | 0/3 = 0% [0–56] |" in md
+    assert "| held-out | llm-claude | VeriFix full | 2 | 0/2 = 0% [0–66] | 1/2 = 50% [9–91] |" in md
+    assert "| held-out | faulty | VeriFix gate only | 1 |" in md
+    assert "stub" not in md
+    assert "| dev | faulty | Ping-only gate (t1) | 1 | 1/1 = 100% [21–100] |" in md
+    assert "| dev | faulty | UDP-probe gate | 1 | 0/1 = 0% [0–79] |" in md
+    assert md.count("| dev |") == 5                                           # one row per compared config
+    svg = (tmp_path / "fig" / "cmp_heldout.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "Execute-then-check [2]" in svg and "n=3" in svg
+    # Held-out has no state change after the gate, so gate-only = full there: the
+    # table keeps it, the held-out chart does not (the dev chart shows the re-check).
+    assert "VeriFix gate only" not in svg
+    dev_svg = (tmp_path / "fig" / "cmp_dev_baselines.svg").read_text(encoding="utf-8")
+    assert "Ping-only gate (t1)" in dev_svg and "VeriFix gate only" in dev_svg
+    assert ">5%<" in dev_svg or ">10%<" in dev_svg                            # round tick steps
+
+
+def test_comparison_cli_is_optional(tmp_path, monkeypatch):
+    # Without --heldout the command writes only the v2 outputs, as before.
+    import figures
+    called = []
+    monkeypatch.setattr(figures, "figures", lambda rows, out: [])
+    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or [])
+    out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
+    assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f")]) == 0 and not called
+    assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f"),
+                         "--heldout", str(out), "--baselines", str(out)]) == 0 and len(called) == 1
+
+
 # ---------------------------------------------------------------- Stage 15
 def invalid_answer(**changes):
     """GOOD (REROUTE backup) with a format error the validator rejects."""

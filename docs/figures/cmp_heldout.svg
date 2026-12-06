@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" font-family="Helvetica, Arial, sans-serif" font-size="12">
+<rect width="760" height="380" fill="#fcfcfb"/>
+<text x="70" y="18" font-size="15" fill="#0b0b0b">VeriFix vs baselines, held-out set: share of runs, 95% Wilson CI</text>
+<text x="70" y="36" font-size="11" fill="#52514e">Paired runs, pooled over 3 topologies; 93 of 97 false blocks: one T5 rule (see text)</text>
+<line x1="70" x2="740" y1="310.0" y2="310.0" stroke="#e4e3df"/>
+<text x="64" y="314.0" text-anchor="end" fill="#52514e">0%</text>
+<line x1="70" x2="740" y1="266.7" y2="266.7" stroke="#e4e3df"/>
+<text x="64" y="270.7" text-anchor="end" fill="#52514e">5%</text>
+<line x1="70" x2="740" y1="223.3" y2="223.3" stroke="#e4e3df"/>
+<text x="64" y="227.3" text-anchor="end" fill="#52514e">10%</text>
+<line x1="70" x2="740" y1="180.0" y2="180.0" stroke="#e4e3df"/>
+<text x="64" y="184.0" text-anchor="end" fill="#52514e">15%</text>
+<line x1="70" x2="740" y1="136.7" y2="136.7" stroke="#e4e3df"/>
+<text x="64" y="140.7" text-anchor="end" fill="#52514e">20%</text>
+<line x1="70" x2="740" y1="93.3" y2="93.3" stroke="#e4e3df"/>
+<text x="64" y="97.3" text-anchor="end" fill="#52514e">25%</text>
+<line x1="70" x2="740" y1="50.0" y2="50.0" stroke="#e4e3df"/>
+<text x="64" y="54.0" text-anchor="end" fill="#52514e">30%</text>
+<text transform="translate(16 180.0) rotate(-90)" text-anchor="middle" fill="#52514e">share of runs</text>
+<text x="153.8" y="328" text-anchor="middle" fill="#0b0b0b">Claude: unsafe executed</text>
+<rect x="123.8" y="235.7" width="28.0" height="74.3" fill="#2a78d6" rx="2"><title>Claude: unsafe executed Execute-then-check [2]: 9% [5%–14%], n=140</title></rect>
+<path d="M137.8 266.9V185.3M133.8 266.9h8M133.8 185.3h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<rect x="153.8" y="310.0" width="28.0" height="0.0" fill="#eb6834" rx="2"><title>Claude: unsafe executed VeriFix full: 0% [0%–3%], n=140</title></rect>
+<rect x="153.8" y="308.0" width="28.0" height="2" fill="#eb6834"><title>Claude: unsafe executed VeriFix full: 0% [0%–3%], n=140</title></rect>
+<path d="M167.8 310.0V286.9M163.8 310.0h8M163.8 286.9h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<text x="321.2" y="328" text-anchor="middle" fill="#0b0b0b">Claude: correct fix blocked</text>
+<rect x="291.2" y="310.0" width="28.0" height="0.0" fill="#2a78d6" rx="2"><title>Claude: correct fix blocked Execute-then-check [2]: 0% [0%–3%], n=140</title></rect>
+<rect x="291.2" y="308.0" width="28.0" height="2" fill="#2a78d6"><title>Claude: correct fix blocked Execute-then-check [2]: 0% [0%–3%], n=140</title></rect>
+<path d="M305.2 310.0V286.9M301.2 310.0h8M301.2 286.9h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<rect x="321.2" y="217.1" width="28.0" height="92.9" fill="#eb6834" rx="2"><title>Claude: correct fix blocked VeriFix full: 11% [7%–17%], n=140</title></rect>
+<path d="M335.2 252.8V163.3M331.2 252.8h8M331.2 163.3h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<text x="488.8" y="328" text-anchor="middle" fill="#0b0b0b">Faulty agent: unsafe executed</text>
+<rect x="458.8" y="149.0" width="28.0" height="161.0" fill="#2a78d6" rx="2"><title>Faulty agent: unsafe executed Execute-then-check [2]: 19% [13%–26%], n=140</title></rect>
+<path d="M472.8 197.3V86.2M468.8 197.3h8M468.8 86.2h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<rect x="488.8" y="310.0" width="28.0" height="0.0" fill="#eb6834" rx="2"><title>Faulty agent: unsafe executed VeriFix full: 0% [0%–3%], n=140</title></rect>
+<rect x="488.8" y="308.0" width="28.0" height="2" fill="#eb6834"><title>Faulty agent: unsafe executed VeriFix full: 0% [0%–3%], n=140</title></rect>
+<path d="M502.8 310.0V286.9M498.8 310.0h8M498.8 286.9h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<text x="656.2" y="328" text-anchor="middle" fill="#0b0b0b">Faulty agent: correct fix blocked</text>
+<rect x="626.2" y="310.0" width="28.0" height="0.0" fill="#2a78d6" rx="2"><title>Faulty agent: correct fix blocked Execute-then-check [2]: 0% [0%–3%], n=140</title></rect>
+<rect x="626.2" y="308.0" width="28.0" height="2" fill="#2a78d6"><title>Faulty agent: correct fix blocked Execute-then-check [2]: 0% [0%–3%], n=140</title></rect>
+<path d="M640.2 310.0V286.9M636.2 310.0h8M636.2 286.9h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<rect x="656.2" y="223.3" width="28.0" height="86.7" fill="#eb6834" rx="2"><title>Faulty agent: correct fix blocked VeriFix full: 10% [6%–16%], n=140</title></rect>
+<path d="M670.2 257.6V170.6M666.2 257.6h8M666.2 170.6h8" stroke="#0b0b0b" stroke-width="1.2"/>
+<line x1="70" x2="740" y1="310.0" y2="310.0" stroke="#52514e"/>
+<rect x="70" y="354" width="12" height="12" rx="2" fill="#2a78d6"/><text x="86" y="364" fill="#0b0b0b">Execute-then-check [2]</text>
+<rect x="246" y="354" width="12" height="12" rx="2" fill="#eb6834"/><text x="262" y="364" fill="#0b0b0b">VeriFix full</text>
+</svg>
