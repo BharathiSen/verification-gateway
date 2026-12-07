@@ -359,9 +359,8 @@ reported. The next column, `gate`, says which gate decided (`full`, `t1`, `udp`,
 in ungated mode), then `topology`; both are also part of `run_id` (and, for Claude, the
 effort). Last is `raw_action_correct`: whether the action and target in the raw answer
 match the truth even when the answer is invalid (`agent_correct` also needs a valid
-format). If the `--out` file already exists with an older header (for example
-`runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
-`--out` file.
+format). If the `--out` file already exists with an older header, `batch.py` stops without
+writing and asks for a new `--out` file.
 
 - **One batch at a time:** `runs/batch.lock` refuses a second batch while the first runs;
   a lock left by a crashed batch is taken over with a message.
@@ -422,9 +421,6 @@ wsl -d Ubuntu-22.04 -u root -- bash -c "cd /mnt/c/Users/Admin/Projects/verificat
 ```
 Claude runs also need `ANTHROPIC_API_KEY` in `.env` (see `.env.example`).
 
-The batch v2 charts (prompt v1) are not regenerated: pass `--csv runs/batch_v2.csv` only if you want
-them again, and they are not for the paper.
-
 ## Known limitations
 
 - **ARP is pinned.** Every link end gets a permanent neighbour entry when the network is
@@ -452,9 +448,6 @@ them again, and they are not for the paper.
   that prompt.
 - **Claude is not temperature 0.** Current Claude models reject sampling parameters, so
   repeated runs can differ.
-- **Older logs came from other models.** Some files in `runs/` (and the 2026-11-25 batch
-  CSV) hold results from other LLM providers and from the stub; those providers are no longer in the code;
-  they are kept as history and cannot be reproduced with this version.
 - **Access-link faults are escalated.** A fault on hostA-r1 or r4-hostB cannot be avoided by a
   reroute, so the agent policy sends it to ESCALATE (scenario X2).
 - **Rollback can make a dead network no better, or a lossy one worse.** After a failed

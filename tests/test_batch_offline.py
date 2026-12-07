@@ -189,17 +189,6 @@ def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
     assert not list((tmp_path / "runs").glob("*.json"))       # and no run was started
 
 
-def test_stage9_batch_csv_in_the_repo_is_refused_not_extended():
-    # The real runs/batch.csv has the old header: it is read, never appended to.
-    path = ROOT / "runs" / "batch.csv"
-    if not path.exists():
-        pytest.skip("runs/batch.csv not present")
-    before = path.read_bytes()
-    with pytest.raises(SystemExit):
-        batch.open_csv(path)
-    assert path.read_bytes() == before
-
-
 # --- one fixed model, no stub fallback ---------------------------------------
 
 def test_no_key_gives_error_row_and_skips_gate_and_controller(tmp_path):
@@ -490,23 +479,6 @@ def test_wilson_interval_known_values():
     assert figures.wilson(0, 0) == (None, None, None)
 
 
-def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
-    import figures
-    out, _ = go(tmp_path, scenarios=("S1", "S3"), modes=("ungated", "full"), repeats=2)
-    go(tmp_path, scenarios=("S1",), modes=("full",), kind="llm", env={}, max_errors=0)
-    paths = figures.figures(figures.load([out]), tmp_path / "fig")
-    assert sorted(p.name for p in paths) == sorted(
-        ["v2_summary.md"] + [f"v2_{n}_{a}.svg" for n in ("unsafe", "false_block", "gate_latency")
-                             for a in ("llm-claude", "stub")])
-    md = (tmp_path / "fig" / "v2_summary.md").read_text(encoding="utf-8")
-    # S3 ungated executes the fix that the gap breaks: 2 of 4 ungated runs unsafe.
-    assert "| stub | - | diamond | ungated | 4 | 0 | 2/4 = 50% [15–85] |" in md
-    assert "| llm-claude | - | diamond | full | 1 | 1 | – |" in md      # error row: no rate
-    assert "| llm-claude | no_key | 1 |" in md
-    svg = (tmp_path / "fig" / "v2_unsafe_stub.svg").read_text(encoding="utf-8")
-    assert svg.startswith("<svg") and "n=4" in svg
-
-
 def table_rows(tables, title_part):
     """Rows (as strings) of the one table whose title contains title_part."""
     t, = [t for t in tables if title_part in t["title"]]
@@ -626,18 +598,18 @@ def test_paper_tables_and_figures_from_rows(tmp_path):
 
 
 def test_comparison_cli_is_optional(tmp_path, monkeypatch):
-    # Without --heldout the command writes only the v2 outputs, as before; with it,
+    # Without --heldout the command refuses to run (nothing to write); with it,
     # the tables go into ONE paper_tables.html and no Markdown file per table.
     import figures
     called = []
-    monkeypatch.setattr(figures, "figures", lambda rows, out: [])
     monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or (
         [], [figures.table("T", "note", ["a"], [["1"]])]))
     monkeypatch.setattr(figures, "curves", lambda *a: [])
     out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
-    assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f")]) == 0 and not called
-    assert not (tmp_path / "f" / "paper_tables.html").exists()
-    assert figures.main(["--csv", str(out), "--out", str(tmp_path / "f"),
+    with pytest.raises(SystemExit):
+        figures.main(["--out", str(tmp_path / "f")])
+    assert not called and not (tmp_path / "f").exists()
+    assert figures.main(["--out", str(tmp_path / "f"),
                          "--heldout", str(out), "--baselines", str(out)]) == 0 and len(called) == 1
     assert "<td>1</td>" in (tmp_path / "f" / "paper_tables.html").read_text(encoding="utf-8")
     assert not list((tmp_path / "f").glob("*.md"))
