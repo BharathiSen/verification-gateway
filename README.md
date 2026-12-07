@@ -15,28 +15,29 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 
 ## Architecture
 
-![VeriFix architecture: telemetry, agent, gate and controller around the Mininet diamond](architecture.png)
+![VeriFix architecture: telemetry, agent, gate and controller around the emulated network (diamond, mesh8, grid16)](architecture.png)
 
 <details>
 <summary>Text version of the diagram</summary>
 
 ```
-  Mininet diamond (WSL, root)
-      hostA --- r1 --- r2 --- r4 --- hostB     primary: r1-r2, r2-r4
-                 \             /
-                  `--- r3 ----'                backup:  r1-r3, r3-r4
-        |                                   ^
-        | fault injected by network/        | only controller/ changes routes
-        v                                   |
-  +--------------+  state +   +-----------+  proposal +   +---------+  ALLOW /   +---------------+
-  |  telemetry/  |-snapshot-->|  agent/   |-predictions-->|  gate/  |--BLOCK /-->|  controller/  |
-  | links, ping, |            | LLM or    |  (T1..T5)     | own OAM |  ESCALATE  | re-check vs   |
-  | r1/r4 routes,|            | stub;     |               | tests   |            | snapshot ->   |
-  | digest       |            | proposes  |               | T1..T5  |            | set_path ->   |
-  +--------------+            | only      |               | + rules |            | post-check -> |
-        |                     +-----------+               +---------+            | rollback      |
-        |                                                                        +---------------+
-        `-------- failure-time snapshot (digest) ----------------------------------------^
+  Emulated network (Mininet): diamond, mesh8, grid16   (diamond: 2 paths; mesh8, grid16: 4)
+                       .--- path in use ----X----.        X = fault: link down,
+      hostA --- decision router ---- candidate path ---- decision router --- hostB
+                       `--- candidate path ------'            router down or 30% loss
+        |                                                                                 ^
+        | fault injected by network/                       only controller/ changes routes |
+        v                                                                                 |
+  +----------------+ state +  +-----------+ proposal +    +----------+  ALLOW /   +---------------+
+  |  telemetry/    |snapshot->|  agent/   |-predictions-->|  gate/   |--BLOCK /-->|  controller/  |
+  | links up/down, |          | LLM or    |  (T1..T5)     | own tests|  ESCALATE  | re-check vs   |
+  | 50-ping loss,  |          | stub;     |               | T1..T5,  |            | snapshot ->   |
+  | decision-router|          | proposes  |               | checks   |            | set_path ->   |
+  | routes, path in|          | only      |               | predict- |            | post-check -> |
+  | use, digest    |          |           |               | ions     |            | rollback      |
+  +----------------+          +-----------+               +----------+            +---------------+
+        |                                                                                 ^
+        `-------- failure-time snapshot (digest) -----------------------------------------'
 ```
 
 </details>
@@ -389,7 +390,7 @@ Writes to `docs/figures/` (the default `--out`):
 | `curve_cumulative_unsafe_heldout.svg` | Unsafe executions as runs accumulate, held-out |
 | `curve_gate_time_cdf_dev.svg` | Distribution of gate time per run, dev set |
 
-The topology diagrams (`topo_*.svg`) are drawn by hand and are not regenerated.
+The topology diagrams (`topo_*.svg`) and the architecture diagram (`architecture.svg`; `architecture.png` in the repo root is its 1800x1050 export) are drawn by hand and are not regenerated.
 
 Error rows are left out of every rate and counted separately. Rates carry 95% Wilson intervals.
 
