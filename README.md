@@ -372,7 +372,7 @@ writing and asks for a new `--out` file.
 
 ### Reproducing the paper's figures and tables
 
-Every figure and table in the paper is written by one command from four run CSVs. No network,
+Every figure and table in the paper is written by one command from three run CSVs. No network,
 no Mininet and no API key are needed for this step (stdlib Python only).
 
 ```
@@ -394,9 +394,8 @@ The topology diagrams (`topo_*.svg`) and the architecture diagram (`architecture
 
 Error rows are left out of every rate and counted separately. Rates carry 95% Wilson intervals.
 
-**Inputs.** The four CSVs are in `runs/`, which is git-ignored. A fresh clone has none of them:
-regenerate them with the commands below, or take the released copies (see the release note in
-`docs/PLAN.md`).
+**Inputs.** The three CSVs are in `runs/`, which is git-ignored. A fresh clone has none of them:
+regenerate them with the commands below.
 
 - `runs/heldout.csv` (held-out evaluation, frozen code `aaed921`). For each topology, with
   `VERIFIX_TOPOLOGY` set to `diamond`, `mesh8` or `grid16`:
@@ -462,3 +461,7 @@ Claude runs also need `ANTHROPIC_API_KEY` in `.env` (see `.env.example`).
   (8 routers, 4 paths sharing links) and grid16 (16 routers, 4 paths) are all live-tested. No
   dynamic routing, so results say nothing about convergence, and nothing about networks larger
   than 16 routers.
+
+## Licence
+
+MIT, see `LICENSE`.
