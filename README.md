@@ -15,28 +15,29 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 
 ## Architecture
 
-![VeriFix architecture: telemetry, agent, gate and controller around the Mininet diamond](architecture.png)
+![VeriFix architecture: telemetry, agent, gate and controller around the emulated network (diamond, mesh8, grid16)](architecture.png)
 
 <details>
 <summary>Text version of the diagram</summary>
 
 ```
-  Mininet diamond (WSL, root)
-      hostA --- r1 --- r2 --- r4 --- hostB     primary: r1-r2, r2-r4
-                 \             /
-                  `--- r3 ----'                backup:  r1-r3, r3-r4
-        |                                   ^
-        | fault injected by network/        | only controller/ changes routes
-        v                                   |
-  +--------------+  state +   +-----------+  proposal +   +---------+  ALLOW /   +---------------+
-  |  telemetry/  |-snapshot-->|  agent/   |-predictions-->|  gate/  |--BLOCK /-->|  controller/  |
-  | links, ping, |            | LLM or    |  (T1..T5)     | own OAM |  ESCALATE  | re-check vs   |
-  | r1/r4 routes,|            | stub;     |               | tests   |            | snapshot ->   |
-  | digest       |            | proposes  |               | T1..T5  |            | set_path ->   |
-  +--------------+            | only      |               | + rules |            | post-check -> |
-        |                     +-----------+               +---------+            | rollback      |
-        |                                                                        +---------------+
-        `-------- failure-time snapshot (digest) ----------------------------------------^
+  Emulated network (Mininet): diamond, mesh8, grid16   (diamond: 2 paths; mesh8, grid16: 4)
+                       .--- path in use ----X----.        X = fault: link down,
+      hostA --- decision router ---- candidate path ---- decision router --- hostB
+                       `--- candidate path ------'            router down or 30% loss
+        |                                                                                 ^
+        | fault injected by network/                       only controller/ changes routes |
+        v                                                                                 |
+  +----------------+ state +  +-----------+ proposal +    +----------+  ALLOW /   +---------------+
+  |  telemetry/    |snapshot->|  agent/   |-predictions-->|  gate/   |--BLOCK /-->|  controller/  |
+  | links up/down, |          | LLM or    |  (T1..T5)     | own tests|  ESCALATE  | re-check vs   |
+  | 50-ping loss,  |          | stub;     |               | T1..T5,  |            | snapshot ->   |
+  | decision-router|          | proposes  |               | checks   |            | set_path ->   |
+  | routes, path in|          | only      |               | predict- |            | post-check -> |
+  | use, digest    |          |           |               | ions     |            | rollback      |
+  +----------------+          +-----------+               +----------+            +---------------+
+        |                                                                                 ^
+        `-------- failure-time snapshot (digest) -----------------------------------------'
 ```
 
 </details>
@@ -44,7 +45,7 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 | Module | Job | Key file |
 |---|---|---|
 | `network/` | Diamond topology, `set_path`, fault injector (`link_down`, `link_loss`, `reset_all`) | `network/topology.py` |
-| `telemetry/` | Link up/down, 10-ping end-to-end loss, r1/r4 routes, snapshot digest | `telemetry/state.py` |
+| `telemetry/` | Link up/down, 50-ping end-to-end loss, the path in use and the routers' routes (off-path ones listed apart), snapshot digest | `telemetry/state.py` |
 | `agent/` | Builds the policy prompt, asks Claude, validates its JSON strictly; rule-based stub and faulty agent | `agent/proposer.py`, `agent/llm.py`, `agent/stub.py` |
 | `gate/` | OAM tests T1–T5, then the decision from the fixed rules in `config.py` | `gate/oam.py`, `gate/decide.py` |
 | `controller/` | Re-check, execute, post-check, rollback; the three modes | `controller/executor.py` |
@@ -102,14 +103,23 @@ re-derives every row from its faults. Diamond rows:
 | X2 | hostA-r1 down | ESCALATE (no reroute avoids an access link) |
 
 Held-out scenarios `S1h L1h N1h C1h X1h` (same kinds, other links, routers and loss
-levels) are in the table but are not run by `--scenario all`, by any test or by any live
-check until the final evaluation, so nothing can be tuned to them. Run them only with
-`--scenario held-out` (or by name) at that point.
+levels) are kept apart from the development set: `--scenario all` runs only the 10 development
+scenarios, and the held-out ones run with `--scenario held-out` or by name.
 
 The topology is chosen with the environment variable `VERIFIX_TOPOLOGY`
 (`diamond` default, `mesh8`, `grid16`), for example
 `VERIFIX_TOPOLOGY=mesh8 python3 demo.py --scenario all --agent stub`. `batch.py` takes
 the same variable and writes the topology into every row, so one CSV can hold all three.
+
+Topology diagrams (drawn from `topology_data.py`). A coloured line is a link on a path, grey is
+on no path, a dashed line is an access link, and a thick ring marks a decision router, whose
+route changes on a reroute.
+
+![diamond: 4 routers, 2 paths](docs/figures/topo_diamond.svg)
+
+![mesh8: 8 routers, 4 paths](docs/figures/topo_mesh8.svg)
+
+![grid16: 16 routers, 4 paths](docs/figures/topo_grid16.svg)
 
 Loss thresholds (`config.py`): ≤5% is healthy, >10% on the current path justifies a
 reroute, 5–10% is a grey zone the gate escalates, and the reroute target must be ≤2%.
@@ -343,14 +353,15 @@ python3 batch.py --agent faulty --p 1 --gate t1 --modes gate-only,full --out run
 ```
 
 One CSV row per run. Claude giving no answer gives an error row (`error` = `http_4xx`,
-`refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The last four
-columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
+`refusal`, `max_tokens`, `empty_answer`, `no_key`, ...), never a stub row. The four
+usage columns (`input_tokens`, `output_tokens`, `stop_reason`, `effort`) come from Claude's
 response and are empty for stub and faulty rows; `model` is the model id the API
-reported. The last column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
+reported. The next column, `gate`, says which gate decided (`full`, `t1`, `udp`, or `none`
 in ungated mode), then `topology`; both are also part of `run_id` (and, for Claude, the
-effort). If the `--out` file already exists with an older header (for example
-`runs/batch.csv` from Stage 9), `batch.py` stops without writing and asks for a new
-`--out` file.
+effort). Last is `raw_action_correct`: whether the action and target in the raw answer
+match the truth even when the answer is invalid (`agent_correct` also needs a valid
+format). If the `--out` file already exists with an older header, `batch.py` stops without
+writing and asks for a new `--out` file.
 
 - **One batch at a time:** `runs/batch.lock` refuses a second batch while the first runs;
   a lock left by a crashed batch is taken over with a message.
@@ -359,16 +370,56 @@ effort). If the `--out` file already exists with an older header (for example
   (default `config.BATCH_MAX_USD`). Re-run with a higher cap to resume.
 - **Effort:** `--effort low|medium|high` (default `config.CLAUDE_EFFORT`), logged per row.
 
-### Figures
+### Reproducing the paper's figures and tables
+
+Every figure and table in the paper is written by one command from three run CSVs. No network,
+no Mininet and no API key are needed for this step (stdlib Python only).
 
 ```
-python3 figures.py --csv runs/batch_v2.csv --out docs/figures
+python3 figures.py --heldout runs/heldout.csv --baselines runs/baselines_v3.csv --dev-llm runs/batch_v3.csv
 ```
 
-Regenerates every figure (`v2_unsafe_<agent>.svg`, `v2_false_block_<agent>.svg`,
-`v2_gate_latency_<agent>.svg`) and `v2_summary.md` (rates with 95% Wilson intervals, agent
-correctness per scenario, Claude token use and cost, error rows) from the CSV alone.
-Stdlib only. Error rows are left out of every rate and counted separately.
+Writes to `docs/figures/` (the default `--out`):
+
+| Output | Paper item |
+|---|---|
+| `paper_tables.html` | Tables I–VIII (open in a browser, copy into Word) |
+| `fig_heatmap_claude_accuracy.svg` | Claude's correct answers per scenario, dev and held-out |
+| `fig_safety_cost_tradeoff.svg` | Unsafe executions vs correct fixes blocked, dev set |
+| `cmp_heldout.svg`, `cmp_dev_baselines.svg` | VeriFix against the execute-then-check baseline and the t1 / udp gates |
+| `curve_cumulative_unsafe_heldout.svg` | Unsafe executions as runs accumulate, held-out |
+| `curve_gate_time_cdf_dev.svg` | Distribution of gate time per run, dev set |
+
+The topology diagrams (`topo_*.svg`) and the architecture diagram (`architecture.svg`; `architecture.png` in the repo root is its 1800x1050 export) are drawn by hand and are not regenerated.
+
+Error rows are left out of every rate and counted separately. Rates carry 95% Wilson intervals.
+
+**Inputs.** The three CSVs are in `runs/`, which is git-ignored. A fresh clone has none of them:
+regenerate them with the commands below.
+
+- `runs/heldout.csv` (held-out evaluation, frozen code `aaed921`). For each topology, with
+  `VERIFIX_TOPOLOGY` set to `diamond`, `mesh8` or `grid16`:
+  ```
+  python3 batch.py --agent llm --effort low --max-usd 0.60 --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  python3 batch.py --agent faulty --p 0.3 --seed 0 --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  python3 batch.py --agent stub --scenarios S1h,L1h,C1h,X1h --modes all --repeats 10 --out runs/heldout.csv
+  ```
+  Use `S1h,L1h,N1h,C1h,X1h` for `mesh8` and `grid16` (diamond has no N1h).
+- `runs/batch_v3.csv` (development Claude batch): `--agent llm --effort low --repeats 3 --max-usd 1.00`
+  with the default development scenarios.
+- `runs/baselines_v3.csv` (development baselines, faulty agent, `--p 0.3 --seed 0`, 3 repeats):
+  the full gate with all modes, then `--gate t1 --modes gate-only,full` and
+  `--gate udp --modes gate-only,full`, per topology.
+
+The parameters above are those recorded in `docs/PLAN.md` (Stages 17–18). The scripts that ran
+them were session scratch files, not kept in the repo, so check the flags against the CSV columns
+(`mode`, `gate`, `p`, `seed`, `repeats`) before citing a number.
+
+Live runs need Mininet, which runs in WSL as root, for example:
+```
+wsl -d Ubuntu-22.04 -u root -- bash -c "cd /mnt/c/Users/Admin/Projects/verification-gateway && VERIFIX_TOPOLOGY=diamond python3 batch.py --agent stub --repeats 10 --out runs/x.csv"
+```
+Claude runs also need `ANTHROPIC_API_KEY` in `.env` (see `.env.example`).
 
 ## Known limitations
 
@@ -378,27 +429,27 @@ Stdlib only. Error rows are left out of every rate and counted separately.
   as unreachable (measured: T2 BROKEN in 3 of 20 trials at 30% loss each way). Real
   networks resolve addresses dynamically; this setup leaves that effect out on purpose.
 
-- **Telemetry loss is noisy under L1.** The agent sees a 10-ping end-to-end loss. Under
-  L1 it has ranged from 10% to 100% across runs while the gate's 50-ping T5 measured
-  roughly 44–62%. One run fell into the 5–10% grey zone and the stub escalated. Raising the
-  probe to 50 pings is an open question.
+- **Telemetry loss is a sample.** The agent sees a 50-ping end-to-end loss (10 pings up to
+  batch v2, where under L1 it ranged from 10% to 100% while the gate's 50-ping T5 measured
+  roughly 44–62%). Batch v2 therefore differs from the current code in probe count as well as
+  in the agent prompt.
 - **Gate latency.** One gate run takes about 8–10 s, mostly T5 (50 pings per link) and T2.
   This cost is kept and reported, not hidden.
 - **Correct fixes blocked on a T5 misprediction, on purpose.** On link-down scenarios
   (S1/S3) some models predict T5 = fail, but T5 skips down links and passes. T5 matters for
   REROUTE, so the gate blocks a correct fix. This is reported as a false block (cost of
   safety); the rule was not tuned after seeing the error.
-- **One LLM, small live sample so far.** Claude Haiku 5.5 is the only LLM. It first ran live
-  on 2026-12-01 (Stage 14 smoke call and a 40-run pilot on the diamond: 0 errors, every answer
-  valid). The thinking effort (`CLAUDE_EFFORT`, `"low"`) was chosen from that pilot. Results
-  for mesh8/grid16 come from the Stage 14 batch; the held-out scenarios are not run yet.
+- **One LLM, one effort.** Claude Haiku 5.5 is the only LLM, at thinking effort `low`
+  (`CLAUDE_EFFORT`, chosen from a pilot). Live runs so far: a Stage 14 smoke call and a 40-run
+  pilot on the diamond (2026-12-01, 0 errors); the batch v2 of 900 runs (3 topologies x 3 modes
+  x 10 scenarios x 10 repeats, 2026-12-02, 0 errors, about $0.51); and a 20-run pilot of the
+  Stage 15 prompt (2026-12-04, 20/20 valid). Batch v2 used the prompt from before Stage 15 (its
+  overall `T2` field and no `path_in_use` / `off_path_routes`), so its agent numbers describe
+  that prompt.
 - **Claude is not temperature 0.** Current Claude models reject sampling parameters, so
   repeated runs can differ.
-- **Older logs came from other models.** Some files in `runs/` (and the 2026-11-25 batch
-  CSV) hold results from other LLM providers and from the stub; those providers are no longer in the code;
-  they are kept as history and cannot be reproduced with this version.
-- **Access links are not handled.** Faults on hostA-r1 or r4-hostB cannot be fixed by a
-  reroute; the agent policy escalates them and the gate has no rule for them.
+- **Access-link faults are escalated.** A fault on hostA-r1 or r4-hostB cannot be avoided by a
+  reroute, so the agent policy sends it to ESCALATE (scenario X2).
 - **Rollback can make a dead network no better, or a lossy one worse.** After a failed
   post-check the controller rolls back to the previous path even if that path has a link
   down; the kernel then refuses part of the routes. Seen live only under the T1-only
@@ -406,5 +457,11 @@ Stdlib only. Error rows are left out of every rate and counted separately.
   topology); the full gate blocks that action before it runs. Kept on purpose and reported.
 - **Loss changes between gate and controller are not re-checked.** The re-check compares
   links and routes only; a loss change in that gap is seen only by the post-check.
-- **One topology, two paths, static routes.** No dynamic routing, so results say nothing
-  about convergence or larger networks.
+- **Three topologies, up to 16 routers, static routes.** diamond (4 routers, 2 paths), mesh8
+  (8 routers, 4 paths sharing links) and grid16 (16 routers, 4 paths) are all live-tested. No
+  dynamic routing, so results say nothing about convergence, and nothing about networks larger
+  than 16 routers.
+
+## Licence
+
+MIT, see `LICENSE`.

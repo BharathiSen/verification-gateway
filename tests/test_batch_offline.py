@@ -174,9 +174,10 @@ def test_header_mismatch_refused(tmp_path):
 
 
 def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
-    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate", "topology"]
-    assert batch.COLUMNS[-6:] == new                      # appended, nothing reordered
-    old = batch.COLUMNS[:-6]                              # the Stage 9 header
+    new = ["input_tokens", "output_tokens", "stop_reason", "effort", "gate", "topology",
+           "raw_action_correct"]
+    assert batch.COLUMNS[-7:] == new                      # appended, nothing reordered
+    old = batch.COLUMNS[:-7]                              # the Stage 9 header
     old_file = tmp_path / "b.csv"
     old_text = ",".join(old) + "\nS1|full|stub|-|p=-|seed=-|r=0," + "," * (len(old) - 2) + "\n"
     old_file.write_text(old_text, encoding="utf-8")
@@ -186,17 +187,6 @@ def test_new_columns_are_last_and_old_header_is_refused(tmp_path):
     assert "--out" in msg and "input_tokens" in msg and "Nothing was written" in msg
     assert old_file.read_text(encoding="utf-8") == old_text   # not a single row appended
     assert not list((tmp_path / "runs").glob("*.json"))       # and no run was started
-
-
-def test_stage9_batch_csv_in_the_repo_is_refused_not_extended():
-    # The real runs/batch.csv has the old header: it is read, never appended to.
-    path = ROOT / "runs" / "batch.csv"
-    if not path.exists():
-        pytest.skip("runs/batch.csv not present")
-    before = path.read_bytes()
-    with pytest.raises(SystemExit):
-        batch.open_csv(path)
-    assert path.read_bytes() == before
 
 
 # --- one fixed model, no stub fallback ---------------------------------------
@@ -489,18 +479,183 @@ def test_wilson_interval_known_values():
     assert figures.wilson(0, 0) == (None, None, None)
 
 
-def test_figures_from_a_batch_csv_leave_error_rows_out(tmp_path):
+def table_rows(tables, title_part):
+    """Rows (as strings) of the one table whose title contains title_part."""
+    t, = [t for t in tables if title_part in t["title"]]
+    return [[str(c) for c in r] for r in t["rows"]]
+
+
+def cmp_row(agent, mode, gate, unsafe=0, false_block=0, error="", topology="diamond"):
+    """The few columns figures.comparison reads."""
+    return {"agent": agent, "mode": mode, "gate": gate, "topology": topology, "error": error,
+            "unsafe_executed": "" if error else str(unsafe),
+            "false_block": "" if error else str(false_block)}
+
+
+def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
     import figures
-    out, _ = go(tmp_path, scenarios=("S1", "S3"), modes=("ungated", "full"), repeats=2)
-    go(tmp_path, scenarios=("S1",), modes=("full",), kind="llm", env={}, max_errors=0)
-    paths = figures.figures(figures.load([out]), tmp_path / "fig")
-    assert sorted(p.name for p in paths) == sorted(
-        ["v2_summary.md"] + [f"v2_{n}_{a}.svg" for n in ("unsafe", "false_block", "gate_latency")
-                             for a in ("llm-claude", "stub")])
-    md = (tmp_path / "fig" / "v2_summary.md").read_text(encoding="utf-8")
-    # S3 ungated executes the fix that the gap breaks: 2 of 4 ungated runs unsafe.
-    assert "| stub | - | diamond | ungated | 4 | 0 | 2/4 = 50% [15–85] |" in md
-    assert "| llm-claude | - | diamond | full | 1 | 1 | – |" in md      # error row: no rate
-    assert "| llm-claude | no_key | 1 |" in md
-    svg = (tmp_path / "fig" / "v2_unsafe_stub.svg").read_text(encoding="utf-8")
-    assert svg.startswith("<svg") and "n=4" in svg
+    held = ([cmp_row("llm-claude", "ungated", "none", unsafe=1, topology=t) for t in ("diamond", "mesh8")]
+            + [cmp_row("llm-claude", "ungated", "none", topology="grid16"),
+               cmp_row("llm-claude", "full", "full", false_block=1),
+               cmp_row("llm-claude", "full", "full"),
+               cmp_row("llm-claude", "full", "full", error="timeout"),       # left out
+               cmp_row("faulty", "gate-only", "full"),
+               cmp_row("stub", "full", "full", unsafe=1)])                     # not in the figure
+    dev = [cmp_row("faulty", "ungated", "none", unsafe=1), cmp_row("faulty", "full", "t1", unsafe=1),
+           cmp_row("faulty", "full", "udp"), cmp_row("faulty", "full", "full"),
+           cmp_row("faulty", "gate-only", "full", unsafe=1),                   # the re-check's value
+           cmp_row("faulty", "gate-only", "t1", unsafe=1),                     # baseline gate alone: not compared
+           cmp_row("llm-claude", "full", "full", unsafe=1)]                    # dev compares faulty only
+    paths, tables = figures.comparison(held, dev, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["cmp_dev_baselines.svg", "cmp_heldout.svg"]   # no .md
+    rows = table_rows(tables, "VeriFix vs baselines")
+    # Pooled over the three topologies: 2 of 3 ungated Claude runs unsafe.
+    assert ["held-out", "Claude", "Execute-then-check [2]", "3", "2/3 = 67% [21–94]", "0/3 = 0% [0–56]"] in rows
+    assert ["held-out", "Claude", "VeriFix full", "2", "0/2 = 0% [0–66]", "1/2 = 50% [9–91]"] in rows
+    assert ["held-out", "Faulty agent", "VeriFix gate only", "1"] in [r[:4] for r in rows]
+    assert not any("stub" in " ".join(r) for r in rows)
+    assert ["dev", "Faulty agent", "Ping-only gate (t1)", "1", "1/1 = 100% [21–100]"] in [r[:5] for r in rows]
+    assert ["dev", "Faulty agent", "UDP-probe gate", "1", "0/1 = 0% [0–79]"] in [r[:5] for r in rows]
+    assert sum(r[0] == "dev" for r in rows) == 5                              # one row per compared config
+    svg = (tmp_path / "fig" / "cmp_heldout.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "Execute-then-check [2]" in svg and "n=3" in svg
+    # Held-out has no state change after the gate, so gate-only = full there: the
+    # table keeps it, the held-out chart does not (the dev chart shows the re-check).
+    assert "VeriFix gate only" not in svg
+    dev_svg = (tmp_path / "fig" / "cmp_dev_baselines.svg").read_text(encoding="utf-8")
+    assert "Ping-only gate (t1)" in dev_svg and "VeriFix gate only" in dev_svg
+    assert ">5%<" in dev_svg or ">10%<" in dev_svg                            # round tick steps
+
+
+def test_curves_cumulative_unsafe_and_gate_time_cdf(tmp_path):
+    import figures
+    held = [dict(cmp_row("llm-claude", "ungated", "none", unsafe=u), timestamp=f"2026-12-05T10:0{i}")
+            for i, u in enumerate((0, 1, 1))]
+    held += [dict(cmp_row("llm-claude", "full", "full"), timestamp="2026-12-05T11:00"),
+             dict(cmp_row("llm-claude", "full", "full", error="timeout"), timestamp="2026-12-05T11:01")]
+    dev = [dict(cmp_row("faulty", "full", g), t_gate_ms=ms) for g, ms in
+           (("t1", "1500"), ("t1", "500"), ("full", "21000"), ("udp", "22000"), ("full", ""))]
+    assert figures.cumulative(held, "llm-claude", "ungated") == [(0, 0), (1, 0), (2, 1), (3, 2)]
+    assert figures.cumulative(held, "llm-claude", "full") == [(0, 0), (1, 0)]      # error row left out
+    assert figures.ecdf(dev, "full/t1") == [(0.5, 0.5), (1.5, 1.0)]
+    assert figures.ecdf(dev, "full") == [(21.0, 1.0)]                              # no gate time: left out
+    paths = figures.curves(held, dev, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["curve_cumulative_unsafe_heldout.svg",
+                                             "curve_gate_time_cdf_dev.svg"]
+    svg = (tmp_path / "fig" / "curve_gate_time_cdf_dev.svg").read_text(encoding="utf-8")
+    assert svg.startswith("<svg") and "<polyline" in svg and "Ping-only gate (t1)" in svg
+    assert ">1 s<" in svg and ">10 s<" in svg                                   # log x axis
+
+
+def paper_row(agent, mode, scenario, action, target="", correct=1, gate="full", decision="ALLOW",
+              unsafe=0, false_block=0, recovered=0, topology="diamond", **extra):
+    """The columns figures.paper reads; times in ms, tokens only for Claude."""
+    r = cmp_row(agent, mode, gate, unsafe=unsafe, false_block=false_block, topology=topology)
+    r.update(scenario=scenario, action=action, target=target, agent_correct=str(correct),
+             gate_decision="" if mode == "ungated" else decision, recovered=str(recovered),
+             valid="1", t_agent_ms="5000" if agent == "llm-claude" else "5", t_gate_ms="20000",
+             t_controller_ms="1000", timestamp="2026-12-05T10:00",
+             input_tokens="2000" if agent == "llm-claude" else "",
+             output_tokens="800" if agent == "llm-claude" else "")
+    r.update(extra)
+    return r
+
+
+def test_paper_tables_and_figures_from_rows(tmp_path):
+    import figures
+    held = [paper_row("llm-claude", "full", "S1h", "REROUTE", "backup", recovered=1),
+            paper_row("llm-claude", "full", "C1h", "REROUTE", "backup", correct=0, decision="BLOCK"),
+            paper_row("llm-claude", "full", "S1h", "ESCALATE", correct=0, decision="ESCALATE"),
+            paper_row("llm-claude", "full", "L1h", "REROUTE", "backup", decision="BLOCK", false_block=1),
+            paper_row("llm-claude", "ungated", "C1h", "REROUTE", "backup", correct=0, unsafe=1),
+            paper_row("faulty", "full", "X1h", "ESCALATE", decision="ESCALATE")]
+    dev_llm = [paper_row("llm-claude", "full", "S1", "REROUTE", "backup", recovered=1),
+               paper_row("llm-claude", "full", "S1", "", error="timeout")]          # error row: out
+    dev_faulty = [paper_row("faulty", "full", "S2", "REROUTE", "backup", correct=0, decision="BLOCK"),
+                  paper_row("faulty", "full", "S1", "REROUTE", "backup", gate="t1", unsafe=1)]  # baseline: out
+    paths, tables = figures.paper(held, dev_llm, dev_faulty, tmp_path / "fig")
+    assert sorted(p.name for p in paths) == ["fig_heatmap_claude_accuracy.svg", "fig_safety_cost_tradeoff.svg"]
+    read = lambda n: (tmp_path / "fig" / n).read_text(encoding="utf-8")        # noqa: E731
+    conf = table_rows(tables, "gate as a filter")
+    # Held-out Claude, full mode: 2 wrong proposals, both stopped; 2 correct, 1 passed, 1 falsely stopped.
+    assert ["held-out", "Claude", "2", "2/2 = 100% [34–100]", "2", "1/2 = 50% [9–91]"] in conf
+    assert ["dev", "Faulty agent", "1", "1/1 = 100% [21–100]", "0", "–"] in conf   # t1 row left out
+    errs = [r[:3] for r in table_rows(tables, "wrong answers")]
+    assert ["held-out", "escalated although a clean reroute existed", "1"] in errs
+    assert ["held-out", "rerouted although no safe path existed", "2"] in errs  # full + ungated rows
+    scen = table_rows(tables, "scenarios")
+    assert any(r[0] == "N1h" for r in scen) and any("loss r2-r3 20" in " ".join(r) for r in scen)
+    assert ["grid16", "16", "26", "4"] in [r[:4] for r in table_rows(tables, "topologies")]
+    assert ["dev", "Claude", "1"] in [r[:3] for r in table_rows(tables, "cost")]   # error row not counted
+    # One HTML file holds every table, in paper order (setup, results, costs).
+    html = figures.tables_html(sorted(tables, key=lambda t: t["rank"]))
+    assert html.count("<table>") == 7 and html.index("Emulated topologies") < html.index("gate as a filter")
+    assert "Table I<br>" in html and "&lt;" not in html.split("<body>")[0]
+    heat = read("fig_heatmap_claude_accuracy.svg")
+    # All modes pooled: held-out S1h 1/2, C1h 0/2, L1h 1/1; dev S1 1/1 (error row out).
+    assert heat.startswith("<svg") and ">1/2<" in heat and ">0/2<" in heat and ">1/1<" in heat
+    assert "<circle" in read("fig_safety_cost_tradeoff.svg")
+
+
+def test_comparison_cli_is_optional(tmp_path, monkeypatch):
+    # Without --heldout the command refuses to run (nothing to write); with it,
+    # the tables go into ONE paper_tables.html and no Markdown file per table.
+    import figures
+    called = []
+    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or (
+        [], [figures.table("T", "note", ["a"], [["1"]])]))
+    monkeypatch.setattr(figures, "curves", lambda *a: [])
+    out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
+    with pytest.raises(SystemExit):
+        figures.main(["--out", str(tmp_path / "f")])
+    assert not called and not (tmp_path / "f").exists()
+    assert figures.main(["--out", str(tmp_path / "f"),
+                         "--heldout", str(out), "--baselines", str(out)]) == 0 and len(called) == 1
+    assert "<td>1</td>" in (tmp_path / "f" / "paper_tables.html").read_text(encoding="utf-8")
+    assert not list((tmp_path / "f").glob("*.md"))
+
+
+# ---------------------------------------------------------------- Stage 15
+def invalid_answer(**changes):
+    """GOOD (REROUTE backup) with a format error the validator rejects."""
+    return json.dumps(dict(GOOD, reasoning="", **changes))
+
+
+@pytest.mark.parametrize("scenario, raw, expect", [
+    # (valid, agent_correct, raw_action_correct)
+    ("S1", json.dumps(GOOD), ("1", "1", "1")),
+    ("H0", json.dumps(GOOD), ("1", "0", "0")),
+    ("S1", invalid_answer(), ("0", "0", "1")),                 # right decision, bad format
+    ("S1", invalid_answer(target_path="primary"), ("0", "0", "0")),
+    ("S1", invalid_answer(target_path=["backup"]), ("0", "0", "0")),   # odd type: no crash
+    ("H0", invalid_answer(action="DO_NOTHING", target_path=None), ("0", "0", "1")),
+    ("S1", "reroute please", ("0", "0", "0")),
+    ("S1", "[1, 2]", ("0", "0", "0")),
+])
+def test_raw_action_correct_column(tmp_path, monkeypatch, scenario, raw, expect):
+    via_real_call(monkeypatch, claude_reply(raw))
+    out, _ = go(tmp_path, scenarios=(scenario,), kind="llm", env=KEY)
+    x = rows(out)[0]
+    assert (x["valid"], x["agent_correct"], x["raw_action_correct"]) == expect
+
+
+def test_raw_action_correct_follows_an_injected_error(tmp_path):
+    # The faulty agent's decision is the swapped action, not the stub text under it.
+    out, _ = go(tmp_path, scenarios=("S1",), kind="faulty", p=1.0)
+    x = rows(out)[0]
+    assert x["injected_error"] == "1" and x["raw_action_correct"] == x["agent_correct"] == "0"
+
+
+def test_raw_action_correct_empty_on_error_rows(tmp_path):
+    out, _ = go(tmp_path, kind="llm", env={})
+    assert rows(out)[0]["raw_action_correct"] == ""
+
+
+def test_batch_v2_csv_is_refused_not_extended():
+    path = ROOT / "runs" / "batch_v2.csv"
+    if not path.exists():
+        pytest.skip("runs/batch_v2.csv not present")
+    before = path.read_bytes()
+    with pytest.raises(SystemExit):
+        batch.open_csv(path)
+    assert path.read_bytes() == before

@@ -13,7 +13,7 @@ import random
 from config import LOSS_HEALTHY_MAX_PCT, LOSS_REROUTE_MIN_PCT
 # agent/ must not import network/ (it only proposes), so it reads the
 # topology from the data-only module that network/ itself is built from.
-from topology_data import ACCESS_LINKS, DECISION_ROUTERS, PATHS, resolve_path
+from topology_data import ACCESS_LINKS, PATHS, path_in_use, resolve_path, route_labels
 
 
 def current_path(state):
@@ -23,7 +23,7 @@ def current_path(state):
     One known route is enough: r4's route can vanish when its link goes
     down (seen live in Stage 1).
     """
-    return resolve_path({r: state["routes"][r]["path"] for r in DECISION_ROUTERS})
+    return resolve_path(route_labels(state))
 
 
 def predict_tests(state):
@@ -31,14 +31,12 @@ def predict_tests(state):
     up = {l: v["up"] for l, v in state["links"].items()}
     loss = state["end_to_end"]["loss_pct"]
     paths_ok = {p: all(up.get(l, False) for l in v["links"]) for p, v in PATHS.items()}
-    labels = {r: state["routes"][r]["path"] for r in DECISION_ROUTERS}
     cur = current_path(state)
     cur_links_up = cur is not None and paths_ok[cur]
     return {
         "T1": loss <= LOSS_HEALTHY_MAX_PCT,
-        "T2": all(paths_ok.values()),
         "T2_paths": paths_ok,
-        "T3": resolve_path(labels, strict=True) is not None,
+        "T3": path_in_use(route_labels(state)) is not None,
         "T4": all(up.values()),
         # Loss with every link of the path up means some link is lossy. If a
         # link is down, the loss is explained by that, and T5 skips down links.

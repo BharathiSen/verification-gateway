@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" font-family="Helvetica, Arial, sans-serif" font-size="12">
+<rect width="720" height="400" fill="#fcfcfb"/>
+<text x="20" y="26" font-size="16" fill="#0b0b0b">mesh8: 8 routers, 4 paths</text>
+<line x1="30" y1="200" x2="110" y2="200" stroke="#b8b6b0" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="70" y="195" text-anchor="middle" font-size="10" fill="#52514e">hostA-r1</text>
+<line x1="110" y1="200" x2="260" y2="90" stroke="#2a78d6" stroke-width="3"/>
+<text x="185" y="140" text-anchor="middle" font-size="10" fill="#52514e">r1-r2</text>
+<line x1="260" y1="90" x2="410" y2="90" stroke="#2a78d6" stroke-width="3"/>
+<text x="335" y="85" text-anchor="middle" font-size="10" fill="#52514e">r2-r3</text>
+<line x1="410" y1="90" x2="560" y2="200" stroke="#2a78d6" stroke-width="3"/>
+<text x="485" y="140" text-anchor="middle" font-size="10" fill="#52514e">r3-r8</text>
+<line x1="110" y1="200" x2="260" y2="200" stroke="#eb6834" stroke-width="3"/>
+<text x="185" y="195" text-anchor="middle" font-size="10" fill="#52514e">r1-r4</text>
+<line x1="260" y1="200" x2="410" y2="200" stroke="#eb6834" stroke-width="3"/>
+<text x="335" y="195" text-anchor="middle" font-size="10" fill="#52514e">r4-r5</text>
+<line x1="410" y1="200" x2="560" y2="200" stroke="#eb6834" stroke-width="3"/>
+<text x="485" y="195" text-anchor="middle" font-size="10" fill="#52514e">r5-r8</text>
+<line x1="110" y1="200" x2="260" y2="310" stroke="#1baf7a" stroke-width="3"/>
+<text x="185" y="250" text-anchor="middle" font-size="10" fill="#52514e">r1-r6</text>
+<line x1="260" y1="310" x2="410" y2="310" stroke="#1baf7a" stroke-width="3"/>
+<text x="335" y="305" text-anchor="middle" font-size="10" fill="#52514e">r6-r7</text>
+<line x1="410" y1="310" x2="560" y2="200" stroke="#1baf7a" stroke-width="3"/>
+<text x="485" y="250" text-anchor="middle" font-size="10" fill="#52514e">r7-r8</text>
+<line x1="260" y1="90" x2="410" y2="200" stroke="#9b59b6" stroke-width="3"/>
+<text x="335" y="140" text-anchor="middle" font-size="10" fill="#52514e">r2-r5</text>
+<line x1="560" y1="200" x2="660" y2="200" stroke="#b8b6b0" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="610" y="195" text-anchor="middle" font-size="10" fill="#52514e">r8-hostB</text>
+<rect x="-2" y="186" width="64" height="28" rx="6" fill="#ffffff" stroke="#0b0b0b"/>
+<text x="30" y="204" text-anchor="middle" fill="#0b0b0b">hostA</text>
+<circle cx="110" cy="200" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="4"/>
+<text x="110" y="204" text-anchor="middle" fill="#0b0b0b">r1</text>
+<circle cx="260" cy="90" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="4"/>
+<text x="260" y="94" text-anchor="middle" fill="#0b0b0b">r2</text>
+<circle cx="410" cy="90" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="1.5"/>
+<text x="410" y="94" text-anchor="middle" fill="#0b0b0b">r3</text>
+<circle cx="260" cy="200" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="1.5"/>
+<text x="260" y="204" text-anchor="middle" fill="#0b0b0b">r4</text>
+<circle cx="410" cy="200" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="4"/>
+<text x="410" y="204" text-anchor="middle" fill="#0b0b0b">r5</text>
+<circle cx="260" cy="310" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="1.5"/>
+<text x="260" y="314" text-anchor="middle" fill="#0b0b0b">r6</text>
+<circle cx="410" cy="310" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="1.5"/>
+<text x="410" y="314" text-anchor="middle" fill="#0b0b0b">r7</text>
+<circle cx="560" cy="200" r="18" fill="#ffffff" stroke="#0b0b0b" stroke-width="4"/>
+<text x="560" y="204" text-anchor="middle" fill="#0b0b0b">r8</text>
+<rect x="628" y="186" width="64" height="28" rx="6" fill="#ffffff" stroke="#0b0b0b"/>
+<text x="660" y="204" text-anchor="middle" fill="#0b0b0b">hostB</text>
+<line x1="20" y1="344" x2="44" y2="344" stroke="#2a78d6" stroke-width="3"/>
+<text x="50" y="348" fill="#0b0b0b">p1</text>
+<line x1="170" y1="344" x2="194" y2="344" stroke="#eb6834" stroke-width="3"/>
+<text x="200" y="348" fill="#0b0b0b">p2</text>
+<line x1="320" y1="344" x2="344" y2="344" stroke="#1baf7a" stroke-width="3"/>
+<text x="350" y="348" fill="#0b0b0b">p3</text>
+<line x1="470" y1="344" x2="494" y2="344" stroke="#9b59b6" stroke-width="3"/>
+<text x="500" y="348" fill="#0b0b0b">p4</text>
+<text x="20" y="370" fill="#52514e">Thick ring = decision router (its route changes on a reroute). Dashed = access link (no reroute avoids it). Grey = not on any path.</text>
+</svg>

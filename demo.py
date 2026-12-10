@@ -36,7 +36,7 @@ from gate.decide import DECIDERS
 from gate.oam import GATES, run_gate
 from network.topology import link_down, link_loss, node_down, reset_all, router_links
 from telemetry.state import collect_state, take_snapshot
-from topology_data import NAME as TOPOLOGY
+from topology_data import NAME as TOPOLOGY, route_labels
 
 RUNS_DIR = Path(__file__).resolve().parent / "runs"
 SCENARIOS = SCENARIO_TRUTH
@@ -77,6 +77,24 @@ def is_correct(truth, action, target, valid=True):
         return False
     # Tuple membership compares with ==, so an odd unvalidated target cannot crash it.
     return target in truth["targets"] if action == "REROUTE" else target is None
+
+
+def raw_action_correct(truth, record):
+    """Was the DECISION right, whatever the format? (Stage 15, a CSV column.)
+
+    A valid answer is judged like agent_correct (for the faulty agent that is
+    the injected action, which is its decision). An invalid one is judged by the
+    action and target_path in the raw reply, so decision quality and format
+    compliance can be reported separately. No JSON object = no decision = False.
+    """
+    if record["valid"]:
+        p = record["proposal"]
+    else:
+        try:
+            p = json.loads(record["raw"])
+        except (json.JSONDecodeError, TypeError):
+            return False
+    return isinstance(p, dict) and is_correct(truth, p.get("action"), p.get("target_path"))
 
 
 def fmt(action, target):
@@ -198,9 +216,11 @@ def run_scenario(net, name, agent, label, mode, gap=False, runs_dir=RUNS_DIR, me
     state = collect_state(net)
     snap = take_snapshot(state)
     down = [l for l, v in state["links"].items() if not v["up"]]
-    routes = " ".join(f"{r}={v['path']}" for r, v in state["routes"].items())
+    # Every decision router, on and off the path in use (telemetry splits them for the agent).
+    routes = " ".join(f"{r}={v}" for r, v in route_labels(state).items())
     print(f"[TELEMETRY] down={down} e2e loss={state['end_to_end']['loss_pct']}% "
-          f"{routes} digest={snap['digest']} ({state['collect_ms']} ms)")
+          f"{routes} in_use={state['path_in_use']} digest={snap['digest']} "
+          f"({state['collect_ms']} ms)")
 
     record = agent(state)
     show_agent(record)
