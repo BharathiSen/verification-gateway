@@ -16,7 +16,9 @@ network or the LLM; every number comes from the CSV rows batch.py wrote.
 """
 import argparse
 import csv
+import json
 import math
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -72,229 +74,46 @@ def pct(k, n, p, lo, hi):
 
 
 # ------------------------------------------------------------------ SVG
-def bar_svg(title, ylabel, groups, configs, value, ymax, fmt, note=None, ticks=4):
-    """Grouped bars: x groups = topologies, one bar per configuration.
-    value(group, config) -> (v, lo, hi, n) or None. Whiskers = lo..hi.
-    note: one muted line under the title (data set, what n is).
-    ticks: grid steps; pick it so ymax/ticks is a round number."""
-    W, H, L, R, T, B = 760, 380, 70, 20, 50, 70
-    pw, ph = W - L - R, H - T - B
-    gw = pw / max(1, len(groups))
-    bw = min(28, (gw - 24) / max(1, len(configs)) - 2)
-    y = lambda v: T + ph * (1 - v / ymax)                      # noqa: E731
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
-         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
-         f'<text x="{L}" y="{18 if note else 24}" font-size="15" fill="{INK}">{title}</text>']
-    if note:
-        s.append(f'<text x="{L}" y="36" font-size="11" fill="{MUTED}">{note}</text>')
-    for i in range(ticks + 1):                                  # recessive grid
-        v = ymax * i / ticks
-        s.append(f'<line x1="{L}" x2="{W - R}" y1="{y(v):.1f}" y2="{y(v):.1f}" stroke="{GRID}"/>')
-        s.append(f'<text x="{L - 6}" y="{y(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">'
-                 f'{fmt(v)}</text>')
-    s.append(f'<text transform="translate(16 {T + ph / 2}) rotate(-90)" text-anchor="middle" '
-             f'fill="{MUTED}">{ylabel}</text>')
-    for gi, g in enumerate(groups):
-        x0 = L + gi * gw + (gw - len(configs) * (bw + 2)) / 2
-        s.append(f'<text x="{L + gi * gw + gw / 2:.1f}" y="{T + ph + 18}" text-anchor="middle" '
-                 f'fill="{INK}">{g}</text>')
-        for ci, c in enumerate(configs):
-            got = value(g, c)
-            if not got:
-                continue
-            v, lo, hi, n = got
-            x, colour = x0 + ci * (bw + 2), PALETTE[ci % len(PALETTE)]
-            h = max(0.0, y(0) - y(v))
-            tip = f"{g} {c}: {fmt(v)} [{fmt(lo)}–{fmt(hi)}], n={n}"
-            s.append(f'<rect x="{x:.1f}" y="{y(v):.1f}" width="{bw:.1f}" height="{h:.1f}" '
-                     f'fill="{colour}" rx="2"><title>{tip}</title></rect>')
-            if v == 0:                                          # a zero stays visible
-                s.append(f'<rect x="{x:.1f}" y="{y(0) - 2:.1f}" width="{bw:.1f}" height="2" '
-                         f'fill="{colour}"><title>{tip}</title></rect>')
-            cx = x + bw / 2
-            s.append(f'<path d="M{cx:.1f} {y(lo):.1f}V{y(hi):.1f}M{cx - 4:.1f} {y(lo):.1f}'
-                     f'h8M{cx - 4:.1f} {y(hi):.1f}h8" stroke="{INK}" stroke-width="1.2"/>')
-    s.append(f'<line x1="{L}" x2="{W - R}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="{MUTED}"/>')
-    lx = L                                                      # legend, one row
-    for ci, c in enumerate(configs):
-        s.append(f'<rect x="{lx}" y="{H - 26}" width="12" height="12" rx="2" '
-                 f'fill="{PALETTE[ci % len(PALETTE)]}"/>'
-                 f'<text x="{lx + 16}" y="{H - 16}" fill="{INK}">{c}</text>')
-        lx += 22 + 7 * len(c)
-    return "\n".join(s + ["</svg>"]) + "\n"
-
-
-# ------------------------------------------------------------------ baseline comparison
-# Stage 18: VeriFix against the baselines that already exist in the data, no new
-# code and no new runs (user decision 2026-12-06). Published numbers of other
-# papers are NOT plotted here: their testbeds and metrics differ, so bars side by
-# side would claim a comparability that does not exist (they go in a table).
-# "Execute-then-check" = our ungated mode (execute, post-check, roll back), the
-# approach of ARM [2] (docs/related-work.md); t1 and udp are our Stage 13 gates.
 CMP_LABELS = {"ungated": "Execute-then-check [2]", "gate-only": "VeriFix gate only",
               "full": "VeriFix full", "full/t1": "Ping-only gate (t1)",
               "full/udp": "UDP-probe gate"}
-# (table configs, plotted configs, note). Held-out has no state change after the
-# gate (S3 is dev only), so gate-only = full there by construction: a bar for it
-# would read as "the re-check does nothing". The table keeps it; the dev chart
-# shows the re-check (gate-only vs full). Baselines run in full mode, so every
-# gate gets the same controller re-check and only the gate differs.
-CMP_HELDOUT = (("ungated", "gate-only", "full"), ("ungated", "full"),
-               "93 of 97 false blocks: one T5 rule (see text)")
-CMP_DEV = (("ungated", "full/t1", "full/udp", "gate-only", "full"),) * 2 + (
-    "only the gate or the re-check differs",)
+# Configurations listed in the comparison table. Baselines run in full mode, so
+# every gate gets the same controller re-check and only the gate differs.
+CMP_HELDOUT = ("ungated", "gate-only", "full")
+CMP_DEV = ("ungated", "full/t1", "full/udp", "gate-only", "full")
 CMP_METRICS = (("unsafe_executed", "unsafe executed"), ("false_block", "correct fix blocked"))
 AGENT_NAMES = {"llm-claude": "Claude", "faulty": "Faulty agent"}
 
 
-def comparison(heldout, dev, out_dir):
-    """Held-out: execute-then-check vs VeriFix for Claude and the faulty agent.
-    Dev (Stage 17 baselines): the faulty agent under every gate. Rates pooled over
-    the topologies; error rows left out (rate()). Returns (written paths, [table])."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pct_fmt = lambda v: f"{100 * v:.0f}%"                       # noqa: E731
-    rows_out, written = [], []
-    for data, rows, agents, (in_table, configs, caveat), name in (
-            ("held-out", heldout, ("llm-claude", "faulty"), CMP_HELDOUT, "cmp_heldout"),
-            ("dev", dev, ("faulty",), CMP_DEV, "cmp_dev_baselines")):
+def comparison(heldout, dev):
+    """Table only. Held-out: execute-then-check vs VeriFix for Claude and the faulty
+    agent. Dev (Stage 17 baselines): the faulty agent under every gate. Rates pooled
+    over the topologies; error rows left out (rate())."""
+    rows_out = []
+    for data, rows, agents, configs in (("held-out", heldout, ("llm-claude", "faulty"), CMP_HELDOUT),
+                                        ("dev", dev, ("faulty",), CMP_DEV)):
         by = group([r for r in rows if r["agent"] in agents], "agent", config_of)
-        stats = {(a, c, col): rate(by.get((a, c), []), col)
-                 for a in agents for c in in_table for col, _ in CMP_METRICS}
         for a in agents:
-            for c in in_table:
-                k, n = stats[(a, c, "unsafe_executed")][:2]
-                if n:
-                    rows_out.append([data, AGENT_NAMES[a], CMP_LABELS[c], n]
-                                    + [pct(*stats[(a, c, col)]) for col, _ in CMP_METRICS])
-        # x groups: one per (agent, metric); the agent name only if there are two.
-        groups = {(f"{AGENT_NAMES[a]}: " if len(agents) > 1 else "") + label: (a, col)
-                  for a in agents for col, label in CMP_METRICS}
-        labels = {CMP_LABELS[c]: c for c in configs}
-
-        def value(g, label, groups=groups, labels=labels, stats=stats):
-            k, n, p, lo, hi = stats[(groups[g][0], labels[label], groups[g][1])]
-            return None if n == 0 else (p, lo, hi, n)
-        # y axis in round 5% (or 10%) steps up to the highest whisker.
-        top = max([v[2] for g in groups for lab in labels if (v := value(g, lab))] or [0.05])
-        step = 0.05 if top <= 0.4 else 0.1
-        ticks = max(1, math.ceil(round(top / step, 6)))
-        svg = bar_svg(f"VeriFix vs baselines, {data} set: share of runs, 95% Wilson CI",
-                      "share of runs", list(groups), list(labels), value,
-                      ticks * step, pct_fmt, ticks=ticks,
-                      note=f"Paired runs, pooled over 3 topologies; {caveat}")
-        path = out_dir / f"{name}.svg"
-        path.write_text(svg, encoding="utf-8")
-        written.append(path)
-    return written, [table(
+            for c in configs:
+                stats = [rate(by.get((a, c), []), col) for col, _ in CMP_METRICS]
+                if stats[0][1]:
+                    rows_out.append([data, AGENT_NAMES[a], CMP_LABELS[c], stats[0][1]] + [pct(*s) for s in stats])
+    return [table(
         "VeriFix vs baselines (unsafe executions and correct fixes blocked)",
         "Pooled over 3 topologies; error rows left out; brackets = 95% Wilson interval. "
         "Execute-then-check = ungated mode (the approach of ARM [2]); baselines in full mode.",
         ["Data", "Agent", "Configuration", "Runs", "Unsafe executed", "Correct fix blocked"], rows_out)]
 
 
-# ------------------------------------------------------------------ curves
-# Line charts asked for by the user (2026-12-06), from the same rows, no new runs:
-# the benefit (cumulative unsafe executions as runs accumulate) and the cost
-# (distribution of gate time). One colour per configuration in every curve.
-CMP_COLOUR = {"ungated": PALETTE[0], "full/t1": PALETTE[1], "full/udp": PALETTE[2],
-              "gate-only": PALETTE[3], "full": PALETTE[6]}
+# ------------------------------------------------------------------ shared by the figures
+# Colour rule (CLAUDE.md): blue = VeriFix (light = tests only), greys = other methods.
+CMP_COLOUR = {"ungated": "#8c8c8c", "full/t1": "#bdbdbd", "full/udp": "#555555",
+              "gate-only": "#86b6ef", "full": "#2a78d6"}
 
 
 def good(rows, agent=None, config=None):
     return [r for r in rows if not r["error"] and (agent is None or r["agent"] == agent)
             and (config is None or config_of(r) == config)]
-
-
-def cumulative(rows, agent, config):
-    """[(runs so far, unsafe executions so far)] in execution order, from (0, 0)."""
-    pts, total = [(0, 0)], 0
-    for i, r in enumerate(sorted(good(rows, agent, config), key=lambda r: r["timestamp"]), 1):
-        total += r["unsafe_executed"] == "1"
-        pts.append((i, total))
-    return pts
-
-
-def ecdf(rows, config):
-    """Empirical CDF of gate time (s): [(seconds, share of runs at or below)]."""
-    s = sorted(int(r["t_gate_ms"]) / 1000 for r in good(rows, config=config)
-               if r["t_gate_ms"] not in ("", "0", "None"))
-    return [(x, (i + 1) / len(s)) for i, x in enumerate(s)]
-
-
-def line_svg(title, note, xlabel, ylabel, series, xrange, yticks, fmtx, fmty, xticks, xlog=False,
-             labels=()):
-    """Step curves. series: [(label, points, colour, dashed)]. xrange = (lo, hi);
-    yticks = tick values (last = top); xticks = tick values on the x axis.
-    labels: [(x, y, text, colour)] written at data coordinates (e.g. a curve on 0).
-    Values below xrange[0] are drawn at xrange[0] (say so in the note)."""
-    W, H, L, R, T, B = 760, 400, 70, 20, 50, 50
-    pw, ph = W - L - R, H - T - B
-    tx = (lambda v: math.log10(v)) if xlog else (lambda v: v)          # noqa: E731
-    x0, x1 = tx(xrange[0]), tx(xrange[1])
-    X = lambda v: L + pw * (tx(max(v, xrange[0])) - x0) / (x1 - x0)    # noqa: E731
-    Y = lambda v: T + ph * (1 - v / yticks[-1])                         # noqa: E731
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
-         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
-         f'<text x="{L}" y="18" font-size="15" fill="{INK}">{title}</text>',
-         f'<text x="{L}" y="36" font-size="11" fill="{MUTED}">{note}</text>']
-    for v in yticks:
-        s.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{GRID}"/>'
-                 f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">{fmty(v)}</text>')
-    for v in xticks:
-        s.append(f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{T}" y2="{T + ph}" stroke="{GRID}"/>'
-                 f'<text x="{X(v):.1f}" y="{T + ph + 16}" text-anchor="middle" fill="{MUTED}">'
-                 f'{fmtx(v)}</text>')
-    s.append(f'<text x="{L + pw / 2}" y="{H - 8}" text-anchor="middle" fill="{MUTED}">{xlabel}</text>'
-             f'<text transform="translate(16 {T + ph / 2}) rotate(-90)" text-anchor="middle" '
-             f'fill="{MUTED}">{ylabel}</text>'
-             f'<line x1="{L}" x2="{W - R}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{MUTED}"/>')
-    for i, (label, pts, colour, dashed) in enumerate(series):
-        if not pts:
-            continue
-        step = [pts[0]] + [p for a, b in zip(pts, pts[1:]) for p in ((b[0], a[1]), b)]
-        dash = ' stroke-dasharray="6 4"' if dashed else ""
-        s.append(f'<polyline fill="none" stroke="{colour}" stroke-width="2"{dash} points="'
-                 + " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in step) + f'"><title>{label}</title></polyline>')
-        ly = T + 14 + 18 * i                                         # legend, top left, inside
-        s.append(f'<line x1="{L + 12}" x2="{L + 40}" y1="{ly - 4}" y2="{ly - 4}" stroke="{colour}" '
-                 f'stroke-width="2"{dash}/><text x="{L + 46}" y="{ly}" fill="{INK}">{label}</text>')
-    for x, y, text, colour in labels:
-        s.append(f'<text x="{X(x):.1f}" y="{Y(y) - 6:.1f}" text-anchor="end" fill="{colour}">{text}</text>')
-    return "\n".join(s + ["</svg>"]) + "\n"
-
-
-def curves(heldout, dev, out_dir):
-    """Benefit: cumulative unsafe executions (held-out). Cost: gate time CDF (dev)."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    series = [(f"{AGENT_NAMES[a]}, {CMP_LABELS[c]}", cumulative(heldout, a, c), CMP_COLOUR[c],
-               a == "faulty") for a in ("llm-claude", "faulty") for c in ("ungated", "full")]
-    xmax = max([p[-1][0] for _, p, _, _ in series] + [1])
-    ymax = 5 * max(1, math.ceil(max(p[-1][1] for _, p, _, _ in series) / 5))
-    ystep = 5 if ymax <= 30 else 10
-    fig1 = line_svg("Unsafe executions as runs accumulate, held-out set",
-                    "Runs in execution order, pooled over 3 topologies; paired: same proposals "
-                    "under both configurations", "runs", "unsafe executions (cumulative)", series,
-                    (0, xmax), list(range(0, ymax + 1, ystep)), str, str,
-                    list(range(0, xmax + 1, 20)),
-                    labels=[(xmax, 0, "VeriFix full: " + ", ".join(
-                        f"{p[-1][1]} of {p[-1][0]}" for lab, p, _, _ in series if "VeriFix" in lab)
-                        + " unsafe (Claude, faulty agent)", CMP_COLOUR["full"])])
-    configs = ("full/t1", "full/udp", "full")
-    series = [(CMP_LABELS[c], ecdf(dev, c), CMP_COLOUR[c], False) for c in configs]
-    fig2 = line_svg("Gate time per run: cumulative distribution, dev set",
-                    "Faulty agent, full mode, 3 topologies; t1 below 0.1 s (drawn at 0.1 s) = X2: "
-                    "host link down, ping fails at once",
-                    "gate time per run (log scale)", "share of runs", series, (0.1, 100),
-                    [0, 0.25, 0.5, 0.75, 1.0], lambda v: f"{v:g} s", lambda v: f"{100 * v:.0f}%",
-                    [0.1, 1, 10, 100], xlog=True)
-    written = []
-    for name, svg in (("curve_cumulative_unsafe_heldout", fig1), ("curve_gate_time_cdf_dev", fig2)):
-        path = out_dir / f"{name}.svg"
-        path.write_text(svg, encoding="utf-8")
-        written.append(path)
-    return written
 
 
 # ------------------------------------------------------------------ paper tables + figures
@@ -319,14 +138,90 @@ tbody tr:last-child{border-bottom:1.5px solid #000}
 p.note{font-size:8pt;text-align:center;margin:0 0 28px}"""
 
 
-def tables_html(tables):
+# The three tables the paper uses, in paper order: start of the full title -> file,
+# IEEE caption, and width in inches (3.5 = one column, 7.16 = both columns).
+PAPER_TABLES = (
+    ("Fault scenarios", "table1_fault_scenarios.html", "Fault Scenarios and Correct Actions", 3.5),
+    ("VeriFix vs baselines", "table2_verifix_vs_baselines.html", "VeriFix Compared With Baselines", 7.16),
+    ("VeriFix gate as a filter", "table3_gate_as_filter.html", "VeriFix Gate as a Filter", 3.5),
+)
+CONFIG_NAMES = {"Execute-then-check [2]": "No check", "Ping-only gate (t1)": "Ping test only",
+                "VeriFix gate only": "VeriFix tests only", "VeriFix full": "Full VeriFix"}
+ACTION_NAMES = {"REROUTE": "Reroute", "ESCALATE": "Escalate", "DO_NOTHING": "Do nothing"}
+
+
+def _short(cell):
+    """'12/140 = 9% [5\u201314]' -> '12/140, 9% [5\u201314]'."""
+    return str(cell).replace(" = ", ", ")
+
+
+def paper_version(t):
+    """(head, rows, note) of one full table, cut down to what fits an IEEE page."""
+    if t["title"].startswith("Fault scenarios"):
+        rows = []
+        for name, split, meaning, *cells in t["rows"]:
+            acts = {}                                       # action -> topologies
+            for topo, cell in zip(t["head"][3:], cells):
+                if "\u2192" in cell:
+                    word = cell.split("\u2192")[1].split()[0]
+                    acts.setdefault(ACTION_NAMES.get(word, word), []).append(topo)
+            correct = next(iter(acts)) if len(acts) == 1 else \
+                "; ".join(f"{a} ({', '.join(where)})" for a, where in acts.items())
+            rows.append([name, meaning[:1].upper() + meaning[1:], correct])
+        return (["Scenario", "Fault injected", "Correct action"], rows,
+                "Names ending in h are held-out scenarios, not used during development.")
+    if t["title"].startswith("VeriFix vs"):
+        # The UDP variant is VeriFix with other probes, not a baseline: left out.
+        rows = [[d.capitalize(), a, CONFIG_NAMES.get(c, c), n, _short(u), _short(b)]
+                for d, a, c, n, u, b in t["rows"] if not c.startswith("UDP")]
+        return (["Data", "Agent", "Method", "Runs", "Unsafe actions executed", "Correct fixes blocked"], rows,
+                "Brackets: 95% Wilson interval (%). Dev: development scenarios.")
+    rows = [[d.capitalize(), a, _short(stopped), _short(passed)] for d, a, _, stopped, _, passed in t["rows"]]
+    return (["Data", "Agent", "Wrong proposals stopped", "Correct proposals passed"], rows,
+            "Full VeriFix. Brackets: 95% Wilson interval (%). Dev: development scenarios.")
+
+
+def ieee_html(number, caption, width, t):
+    """One table as IEEE sets it: 'TABLE I' and the title in small capitals above,
+    8 pt Times, horizontal rules only. Styles are inline so Word keeps them on paste."""
+    from html import escape
+    head, rows, note = paper_version(t)
+    font = "font-family:'Times New Roman',serif;font-size:8pt"
+    centre = f"{font};text-align:center;margin:0"
+
+    def cells(tag, values, extra):
+        return "".join(f'<{tag} style="{font};padding:1.5pt 3pt;vertical-align:middle;{extra};'
+                       f'text-align:{"left" if len(str(v)) > 28 else "center"};'
+                       f'white-space:{"nowrap" if len(str(v)) <= 12 else "normal"}">{escape(str(v))}</{tag}>'
+                       for v in values)
+
+    body = []
+    for i, r in enumerate(rows):
+        rule = "border-bottom:1pt solid black" if i == len(rows) - 1 else "border:none"
+        body.append("<tr>" + cells("td", r, rule) + "</tr>")
+    return "\n".join([
+        "<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">',
+        f"<title>Table {ROMAN[number]}</title></head><body style=\"margin:16px\">",
+        f'<div style="width:{width}in">',
+        f'<p style="{centre}">TABLE {ROMAN[number]}</p>',
+        f'<p style="{centre};font-variant:small-caps;margin-bottom:4pt">{escape(caption)}</p>',
+        f'<table style="border-collapse:collapse;width:{width}in">',
+        "<thead><tr>" + cells("th", head, "border-top:1pt solid black;border-bottom:0.5pt solid black;"
+                              "font-weight:bold") + "</tr></thead>",
+        "<tbody>" + "".join(body) + "</tbody></table>",
+        f'<p style="{font};margin:3pt 0 0">{escape(note)}</p>', "</div></body></html>"]) + "\n"
+
+
+
+
+def tables_html(tables, first=0):
     """Every table in IEEE style (caption above, rules, Times): select a table in a
     browser and paste it into Word, which keeps rows and columns."""
     from html import escape
     parts = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">',
              "<title>VeriFix paper tables</title>", f"<style>{TABLE_CSS}</style></head><body>",
              "<p class=note>Generated by figures.py from the run CSVs and config.py; do not edit by hand.</p>"]
-    for i, t in enumerate(tables):
+    for i, t in enumerate(tables, first):
         parts.append(f"<table><caption>Table {ROMAN[i] if i < len(ROMAN) else i + 1}<br>"
                      f"{escape(t['title'])}</caption><thead><tr>"
                      + "".join(f"<th>{escape(str(h))}</th>" for h in t["head"]) + "</tr></thead><tbody>"
@@ -362,86 +257,11 @@ def error_kind(row):
             }.get((truth, row["action"]), "other")
 
 
-def heatmap_svg(title, note, rows_, cols, cell):
-    """Grid: cell(row, col) -> (k, n) or None. Colour = k/n, text = "k/n"."""
-    cw, chh, L, T = 44, 34, 90, 62
-    W, H = L + cw * len(cols) + 20, T + chh * len(rows_) + 46
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
-         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
-         f'<text x="10" y="18" font-size="15" fill="{INK}">{title}</text>',
-         f'<text x="10" y="36" font-size="11" fill="{MUTED}">{note}</text>']
-    for ci, c in enumerate(cols):
-        s.append(f'<text x="{L + ci * cw + cw / 2}" y="{T - 8}" text-anchor="middle" fill="{INK}">{c}</text>')
-        if ci and c.endswith("h") and not cols[ci - 1].endswith("h"):     # dev | held-out divider
-            s.append(f'<line x1="{L + ci * cw}" x2="{L + ci * cw}" y1="{T - 22}" '
-                     f'y2="{T + chh * len(rows_) + 4}" stroke="{INK}" stroke-width="2"/>')
-    for ri, r in enumerate(rows_):
-        y = T + ri * chh
-        s.append(f'<text x="{L - 8}" y="{y + chh / 2 + 4}" text-anchor="end" fill="{INK}">{r}</text>')
-        for ci, c in enumerate(cols):
-            got = cell(r, c)
-            x = L + ci * cw
-            if not got:
-                s.append(f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{chh - 2}" fill="{GRID}"/>')
-                continue
-            k, n = got
-            share = k / n
-            # Light grey-blue (0%) to the palette blue (100%), so the scale reads at a glance.
-            mix = lambda a, b: round(a + (b - a) * share)            # noqa: E731
-            colour = "#%02x%02x%02x" % (mix(0xee, 0x2a), mix(0xf1, 0x78), mix(0xf6, 0xd6))
-            ink = "#ffffff" if share > 0.55 else INK
-            s.append(f'<rect x="{x + 1}" y="{y + 1}" width="{cw - 2}" height="{chh - 2}" rx="2" '
-                     f'fill="{colour}"><title>{r} {c}: {k}/{n}</title></rect>'
-                     f'<text x="{x + cw / 2}" y="{y + chh / 2 + 4}" text-anchor="middle" '
-                     f'font-size="11" fill="{ink}">{k}/{n}</text>')
-    s.append(f'<text x="10" y="{H - 12}" font-size="11" fill="{MUTED}">cell = correct answers / runs; '
-             f'grey = scenario not defined on that topology</text>')
-    return "\n".join(s + ["</svg>"]) + "\n"
-
-
-def scatter_svg(title, note, points, xmax, ymax):
-    """points: [(label, colour, (x, xlo, xhi), (y, ylo, yhi))]; whiskers both ways."""
-    W, H, L, R, T, B = 760, 420, 70, 30, 50, 50
-    pw, ph = W - L - R, H - T - B
-    X = lambda v: L + pw * v / xmax                                   # noqa: E731
-    Y = lambda v: T + ph * (1 - v / ymax)                             # noqa: E731
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
-         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
-         f'<text x="{L}" y="18" font-size="15" fill="{INK}">{title}</text>',
-         f'<text x="{L}" y="36" font-size="11" fill="{MUTED}">{note}</text>']
-    # Round tick steps (a 2.5% tick printed as "2%" would misstate the axis).
-    for top, horizontal in ((ymax, True), (xmax, False)):
-        step = next(st for st in (0.01, 0.02, 0.05, 0.1, 0.2) if top / st <= 6)
-        for i in range(round(top / step) + 1):
-            v = i * step
-            if horizontal:
-                s.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{GRID}"/>'
-                         f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">{100 * v:.0f}%</text>')
-            else:
-                s.append(f'<line x1="{X(v):.1f}" x2="{X(v):.1f}" y1="{T}" y2="{T + ph}" stroke="{GRID}"/>'
-                         f'<text x="{X(v):.1f}" y="{T + ph + 16}" text-anchor="middle" fill="{MUTED}">{100 * v:.0f}%</text>')
-    s.append(f'<text x="{L + pw / 2}" y="{H - 8}" text-anchor="middle" fill="{MUTED}">'
-             f'correct fixes blocked (cost)</text><text transform="translate(16 {T + ph / 2}) rotate(-90)" '
-             f'text-anchor="middle" fill="{MUTED}">unsafe executions (harm)</text>'
-             f'<text x="{X(0) + 8:.1f}" y="{Y(0) - 8:.1f}" fill="{MUTED}" font-size="11">ideal corner</text>')
-    for i, (label, colour, (x, xlo, xhi), (y, ylo, yhi)) in enumerate(points):
-        tip = f"{label}: unsafe {100 * y:.0f}% [{100 * ylo:.0f}–{100 * yhi:.0f}], " \
-              f"blocked {100 * x:.0f}% [{100 * xlo:.0f}–{100 * xhi:.0f}]"
-        s.append(f'<path d="M{X(xlo):.1f} {Y(y):.1f}H{X(xhi):.1f}M{X(x):.1f} {Y(ylo):.1f}V{Y(yhi):.1f}" '
-                 f'stroke="{colour}" stroke-width="1.2"/><circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="6" '
-                 f'fill="{colour}"><title>{tip}</title></circle>'
-                 f'<text x="{X(x) + 10:.1f}" y="{Y(y) - 8 - 13 * (i % 2):.1f}" fill="{INK}">{label}</text>')
-    return "\n".join(s + ["</svg>"]) + "\n"
-
-
-def paper(heldout, dev_llm, dev_faulty, out_dir):
-    """Tables and figures (SVG) for the paper. dev_faulty: the Stage 17 baselines CSV
-    (only its full-gate rows are used here). Returns (written SVG paths, tables)."""
+def paper(heldout, dev_llm, dev_faulty):
+    """Tables for the paper. dev_faulty: the Stage 17 baselines CSV (only its
+    full-gate rows are used here)."""
     from config import HELD_OUT_SCENARIOS, SCENARIO_MEANING, SCENARIOS_BY_TOPOLOGY
     from topology_data import TOPOLOGIES as TOPO
-    out_dir.mkdir(parents=True, exist_ok=True)
     full_gate = lambda rs: [r for r in rs if r["gate"] in ("full", "none", "")]   # noqa: E731
     sets = {("held-out", "llm-claude"): good(heldout, "llm-claude"),
             ("held-out", "faulty"): good(heldout, "faulty"),
@@ -450,7 +270,7 @@ def paper(heldout, dev_llm, dev_faulty, out_dir):
     sets = {k: v for k, v in sets.items() if v}
     mode = lambda rs, m: [r for r in rs if r["mode"] == m]                      # noqa: E731
     w = lambda r: wilson(*r) if r[1] else (None, None, None)                    # noqa: E731
-    files, tables = {}, []
+    tables = []
     name = lambda a: AGENT_NAMES.get(a, a)                                     # noqa: E731
 
     rows = [[t, len(TOPO[t]["ROUTERS"]), len(TOPO[t]["LINKS"]), len(TOPO[t]["PATHS"]),
@@ -532,38 +352,383 @@ def paper(heldout, dev_llm, dev_faulty, out_dir):
                         ["Data", "Agent", "Answers", "Median input tokens", "Median output tokens",
                          "Total USD", "USD per answer"], rows, rank=80))
 
-    claude = sets.get(("dev", "llm-claude"), []) + sets.get(("held-out", "llm-claude"), [])
-    cells = group(claude, "topology", "scenario")
-    cols = [n for n in SCENARIO_MEANING if any(k[1] == n for k in cells)]
-    files["fig_heatmap_claude_accuracy.svg"] = heatmap_svg(
-        "Claude: correct answers per scenario (dev | held-out)",
-        "claude-haiku-5-5, effort low, all modes pooled; held-out scenarios end in h",
-        [t for t in TOPOLOGIES if any(k[0] == t for k in cells)], cols,
-        lambda t, n: (sum(r["agent_correct"] == "1" for r in cells[(t, n)]), len(cells[(t, n)]))
-        if (t, n) in cells else None)
+    return tables
 
-    dev = good(dev_faulty, "faulty")
-    pts = {}
-    for c in CMP_DEV[1]:
-        rs = [r for r in dev if config_of(r) == c]
-        if rs:
-            # Configurations with the same counts sit on one point: one label "A = B".
-            key = (rate(rs, "false_block")[2:], rate(rs, "unsafe_executed")[2:])
-            label, colour = pts.get(key, ("", CMP_COLOUR[c]))
-            pts[key] = (f"{label} = {CMP_LABELS[c]}" if label else CMP_LABELS[c], CMP_COLOUR[c])
-    pts = [(lab, col, x, y) for (x, y), (lab, col) in pts.items()]
-    top = lambda i: math.ceil(max([p[i][2] for p in pts] + [0.05]) * 10) / 10   # noqa: E731
-    files["fig_safety_cost_tradeoff.svg"] = scatter_svg(
-        "Harm vs cost per configuration, dev set (faulty agent)",
-        "Paired runs, 3 topologies; whiskers = 95% Wilson interval on both axes",
-        pts, top(2), top(3))
 
-    written = []
-    for fname, text in files.items():
-        path = out_dir / fname
-        path.write_text(text, encoding="utf-8")
-        written.append(path)
-    return written, tables
+# ------------------------------------------------------------------ detection + switch time
+# User request 2026-12-10: "probability of false detection" and "time taken to switch".
+# RAM is NOT plotted: no run ever recorded memory, and numbers that did not come
+# from a run are never drawn (CLAUDE.md rule 5).
+DET_CONFIGS = ("ungated", "full/t1", "full/udp", "gate-only", "full")   # order = layers added
+
+
+def detection(dev):
+    """Per configuration, dev baselines (faulty agent, same seed => same proposals in
+    every configuration, checked: 0 of 90 run keys differ):
+    false alarm = correct proposals that were blocked; miss = runs where executing
+    without any check was unsafe (ungated) and this configuration executed it too."""
+    rs = good(dev, "faulty")
+    key = lambda r: (r["topology"], r["scenario"], r["repeat"])            # noqa: E731
+    harmful = {key(r) for r in rs if config_of(r) == "ungated" and r["unsafe_executed"] == "1"}
+    out = {}
+    for c in DET_CONFIGS:
+        x = [r for r in rs if config_of(r) == c]
+        corr = [r for r in x if r["agent_correct"] == "1"]
+        fa = (sum(r["false_block"] == "1" for r in corr), len(corr))
+        h = [r for r in x if key(r) in harmful]
+        miss = (sum(r["unsafe_executed"] == "1" for r in h), len(h))
+        if x:
+            out[c] = {"false alarm": fa, "miss": miss}
+    return out
+
+
+STEPS = (("telemetry", "telemetry"), ("agent", "agent"), ("gate", "gate"), ("recheck", "re-check"),
+         ("switch", "path switch"), ("post", "post-check"))
+
+
+def step_times(rows, logs_dir):
+    """RECOVERED runs only (a path switch happened and worked): ms per step from the
+    run's JSON log, matched to its CSV row by start time."""
+    by_ts = {r["timestamp"]: r for r in rows if not r["error"]}
+    out = defaultdict(list)
+    for f in sorted(Path(logs_dir).glob("*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        r = by_ts.get(d.get("started_at"))
+        c = d.get("controller") or {}
+        if not r or c.get("result") != "RECOVERED":
+            continue
+        t = d["timings_ms"]
+        out[(r["agent"], config_of(r))].append({
+            "telemetry": t["telemetry"], "agent": t["agent"], "gate": t["gate"],
+            "recheck": (c.get("recheck") or {}).get("ms", 0), "switch": c.get("exec_ms", 0),
+            "post": (c.get("postcheck") or {}).get("ms", 0), "total": t["total"]})
+    return out
+
+
+def stacked_svg(title, note, bars):
+    """Horizontal stacked bars: bars = [(label, {step: median ms}, n)]; seconds axis."""
+    W, H, L, R, T, B = 820, 80 + 34 * len(bars) + 60, 300, 150, 50, 60
+    pw = W - L - R
+    top = 5 * math.ceil(max(sum(b[1][k] for k, _ in STEPS) for b in bars) / 5000)
+    X = lambda ms: L + pw * ms / 1000 / top                            # noqa: E731
+    colours = dict(zip([k for k, _ in STEPS], (MUTED, PALETTE[6], PALETTE[3], PALETTE[2], PALETTE[7], PALETTE[0])))
+    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
+         f'font-family="Helvetica, Arial, sans-serif" font-size="12">',
+         f'<rect width="{W}" height="{H}" fill="#fcfcfb"/>',
+         f'<text x="20" y="18" font-size="15" fill="{INK}">{title}</text>',
+         f'<text x="20" y="36" font-size="11" fill="{MUTED}">{note}</text>']
+    yb = T + 34 * len(bars)
+    for v in range(0, top + 1, 5 if top <= 40 else 10):
+        s.append(f'<line x1="{X(v * 1000):.1f}" x2="{X(v * 1000):.1f}" y1="{T}" y2="{yb}" stroke="{GRID}"/>'
+                 f'<text x="{X(v * 1000):.1f}" y="{yb + 16}" text-anchor="middle" fill="{MUTED}">{v} s</text>')
+    for i, (label, med, n) in enumerate(bars):
+        y, x = T + 34 * i + 6, 0
+        s.append(f'<text x="{L - 8}" y="{y + 15}" text-anchor="end" fill="{INK}">{label} (n={n})</text>')
+        for k, name in STEPS:
+            w = X(x + med[k]) - X(x)
+            s.append(f'<rect x="{X(x):.1f}" y="{y}" width="{max(w, 0):.1f}" height="22" fill="{colours[k]}">'
+                     f'<title>{label}: {name} {med[k] / 1000:.2f} s (median)</title></rect>')
+            x += med[k]
+        s.append(f'<text x="{X(x) + 6:.1f}" y="{y + 15}" fill="{INK}" font-size="11">{x / 1000:.1f} s; '
+                 f'switch {med["switch"]:.0f} ms</text>')
+    lx = 20
+    for k, name in STEPS:
+        s.append(f'<rect x="{lx}" y="{H - 26}" width="12" height="12" fill="{colours[k]}"/>'
+                 f'<text x="{lx + 16}" y="{H - 16}" fill="{INK}">{name}</text>')
+        lx += 30 + 7 * len(name)
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def detection_and_switch(heldout, dev, logs_dir, out_dir):
+    """Detection table (CSVs only); with logs_dir also the
+    step-time stacked bars and switch-time table."""
+    files, tables = {}, []
+    det = detection(dev)
+    rows = [["dev", "Faulty agent", CMP_LABELS[c], pct(*d["miss"], *wilson(*d["miss"])),
+             pct(*d["false alarm"], *wilson(*d["false alarm"]))] for c, d in det.items()]
+    tables.append(table("Probability of a missed unsafe action and of a false alarm",
+                        "Miss: of the runs where executing without checks was unsafe (same proposal, paired), "
+                        "how many this configuration executed. False alarm: of the correct proposals, how many "
+                        "were blocked. Brackets = 95% Wilson interval.",
+                        ["Data", "Agent", "Configuration", "P(miss)", "P(false alarm)"], rows, rank=45))
+    if not logs_dir:
+        return files, tables
+    times = {**{("held-out",) + k: v for k, v in step_times(heldout, logs_dir).items()},
+             **{("dev",) + k: v for k, v in step_times(dev, logs_dir).items()}}
+    med = lambda rs: {k: statistics.median(r[k] for r in rs) for k, _ in STEPS + (("total", ""),)}  # noqa: E731
+    pick = [("held-out", "llm-claude", c) for c in ("ungated", "gate-only", "full")] + \
+           [("dev", "faulty", c) for c in ("ungated", "full/t1", "full/udp", "full")]
+    pick = [p for p in pick if times.get(p)]
+    files["fig_switch_time_breakdown.svg"] = stacked_svg(
+        "Time from failure to verified path switch, per step (median)",
+        "Recovered runs only; from each run's JSON log; held-out = Claude, dev = faulty agent",
+        [(f"{d}, {AGENT_NAMES[a]}: {CMP_LABELS[c].replace(' [2]', '')}", med(times[(d, a, c)]), len(times[(d, a, c)]))
+         for d, a, c in pick])
+    rows = [[d, AGENT_NAMES[a], CMP_LABELS[c], len(times[(d, a, c)])]
+            + [f"{m[k] / 1000:.2f}" if k != "switch" else f"{m[k]:.0f} ms" for k, _ in STEPS]
+            + [f"{m['total'] / 1000:.1f}"]
+            for d, a, c in pick for m in [med(times[(d, a, c)])]]
+    tables.append(table("Time to switch paths, recovered runs (median, seconds)",
+                        "From each run's JSON log. Path switch = installing the new routes (ip route); the "
+                        "total is the median of whole runs, not the sum of the step medians.",
+                        ["Data", "Agent", "Configuration", "Runs"] + [n for _, n in STEPS] + ["Total"],
+                        rows, rank=75))
+    return files, tables
+
+
+# ------------------------------------------------------------------ result charts (PNG for the paper)
+# User 2026-12-10: the charts above are "very difficult to understand"; wants
+# plain bars and lines a third person reads at once. One message per chart,
+# plain words, the count written on every bar, no whiskers (the tables keep the
+# 95% intervals), white background, two fixed colours: grey = without VeriFix,
+# blue = with VeriFix.
+NO_V, YES_V = CMP_COLOUR["ungated"], CMP_COLOUR["full"]
+
+
+def _chart_head(W, H, title, sub):
+    return [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+            f'font-family="Helvetica, Arial, sans-serif" font-size="15">',
+            f'<rect width="{W}" height="{H}" fill="#ffffff"/>',
+            f'<text x="{W / 2}" y="30" font-size="21" font-weight="bold" text-anchor="middle" fill="{INK}">{title}</text>',
+            f'<text x="{W / 2}" y="54" font-size="14" text-anchor="middle" fill="{MUTED}">{sub}</text>']
+
+
+def bar_chart(title, sub, ylabel, groups, ymax, step, unit="", width=760):
+    """groups: [(group label, [(bar label, value, text on the bar, colour)])];
+    step = round grid step (ticks like 18.75% confuse readers)."""
+    W, H, L, R, T, B = width, 440, 80, 20, 80, 90
+    pw, ph = W - L - R, H - T - B
+    Y = lambda v: T + ph * (1 - v / ymax)                              # noqa: E731
+    s = _chart_head(W, H, title, sub)
+    for v in range(0, ymax + 1, step):
+        s.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="#eeeeee"/>'
+                 f'<text x="{L - 8}" y="{Y(v) + 5:.1f}" text-anchor="end" fill="{MUTED}">{v}{unit}</text>')
+    s.append(f'<text transform="translate(18 {T + ph / 2}) rotate(-90)" text-anchor="middle" fill="{INK}">{ylabel}</text>')
+    gw = pw / len(groups)
+    for gi, (glabel, bars) in enumerate(groups):
+        bw = min(110, (gw - 40) / len(bars))
+        x0 = L + gi * gw + (gw - bw * len(bars) - 10 * (len(bars) - 1)) / 2
+        for bi, (blabel, v, text, colour) in enumerate(bars):
+            x = x0 + bi * (bw + 10)
+            s.append(f'<rect x="{x:.1f}" y="{Y(v):.1f}" width="{bw:.1f}" height="{max(Y(0) - Y(v), 0):.1f}" fill="{colour}"/>'
+                     f'<text x="{x + bw / 2:.1f}" y="{Y(v) - 8:.1f}" text-anchor="middle" font-size="17" '
+                     f'font-weight="bold" fill="{INK}">{text}</text>'
+                     f'<text x="{x + bw / 2:.1f}" y="{Y(0) + 20:.1f}" text-anchor="middle" font-size="13" fill="{INK}">{blabel}</text>')
+        s.append(f'<text x="{L + gi * gw + gw / 2:.1f}" y="{Y(0) + 48:.1f}" text-anchor="middle" font-size="16" '
+                 f'font-weight="bold" fill="{INK}">{glabel}</text>')
+    s.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{INK}"/>')
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def steps_chart(title, sub, rows):
+    """Horizontal bars read top to bottom, one per safety step, so it does not look
+    like the two-bar result chart. rows: [(label, value, colour)]."""
+    W, H, L, R, T, RH = 760, 100 + 70 * len(rows) + 20, 270, 150, 90, 70
+    top = max(max(v for _, v, _ in rows), 1)
+    s = _chart_head(W, H, title, sub)
+    for i, (label, v, colour) in enumerate(rows):
+        y, w = T + i * RH, (W - L - R) * v / top
+        s.append(f'<text x="{L - 14}" y="{y + 29}" text-anchor="end" font-size="16" fill="{INK}">{label}</text>'
+                 f'<rect x="{L}" y="{y}" width="{max(w, 4):.1f}" height="46" fill="{colour}"/>'
+                 f'<text x="{L + max(w, 4) + 12:.1f}" y="{y + 30}" font-size="19" font-weight="bold" '
+                 f'fill="{INK}">{v} unsafe</text>')
+    s.append(f'<line x1="{L}" x2="{L}" y1="{T - 8}" y2="{T + RH * len(rows) - 16}" stroke="{INK}"/>')
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def over_runs_chart(run_sets):
+    """The all-runs result as an x-y line graph: unsafe actions adding up run by run,
+    without vs with VeriFix. Same runs as all_runs_chart, in CSV order, one set
+    after the other."""
+    without, with_v = [], []
+    for _, rows in run_sets:
+        ok = [r for r in rows if not r["error"]]
+        u = [r for r in ok if config_of(r) == "ungated"]
+        f = [r for r in ok if config_of(r) == "full"]
+        if u and f:
+            without += [r["unsafe_executed"] == "1" for r in u]
+            with_v += [r["unsafe_executed"] == "1" for r in f]
+    if not with_v:
+        return None
+    n = max(len(without), len(with_v))
+    top = 40 * math.ceil(max(sum(without), sum(with_v), 1) / 40)
+    W, H, L, R, T, B = 760, 460, 80, 150, 80, 70
+    pw, ph = W - L - R, H - T - B
+    X = lambda i: L + pw * i / n                                       # noqa: E731
+    Y = lambda v: T + ph * (1 - v / top)                               # noqa: E731
+    s = _chart_head(W, H, "Unsafe actions add up without VeriFix", f"{len(with_v)} test runs, counted one after another")
+    for k in range(5):
+        v, i = top * k // 4, round(n * k / 4)
+        s.append(f'<line x1="{L}" x2="{L + pw}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="#eeeeee"/>'
+                 f'<text x="{L - 8}" y="{Y(v) + 5:.1f}" text-anchor="end" fill="{MUTED}">{v}</text>'
+                 f'<text x="{X(i):.1f}" y="{Y(0) + 22:.1f}" text-anchor="middle" fill="{MUTED}">{i}</text>')
+    s.append(f'<text transform="translate(22 {T + ph / 2}) rotate(-90)" text-anchor="middle" fill="{INK}">'
+             f'total unsafe actions</text><text x="{L + pw / 2}" y="{H - 16}" text-anchor="middle" fill="{INK}">'
+             f'number of test runs</text><line x1="{L}" x2="{L}" y1="{T}" y2="{Y(0):.1f}" stroke="{INK}"/>'
+             f'<line x1="{L}" x2="{L + pw}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{INK}"/>')
+    for label, flags, colour in (("Without VeriFix", without, NO_V), ("With VeriFix", with_v, YES_V)):
+        total, pts = 0, [f"{X(0):.1f},{Y(0):.1f}"]
+        for i, bad in enumerate(flags, 1):
+            total += bad
+            pts.append(f"{X(i):.1f},{Y(total):.1f}")
+        x, y = X(len(flags)), Y(total)
+        s.append(f'<polyline fill="none" stroke="{colour}" stroke-width="4" points="{" ".join(pts)}"/>'
+                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="{colour}"/>'
+                 f'<text x="{x + 12:.1f}" y="{y - 6:.1f}" font-size="19" font-weight="bold" fill="{INK}">{total}</text>'
+                 f'<text x="{x + 12:.1f}" y="{y + 12:.1f}" font-size="13" fill="{INK}">{label}</text>')
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def baselines_chart(run_sets):
+    """VeriFix against the baselines over all runs: unsafe actions adding up. The
+    ping-only gate was run on one set only, so that set is drawn first: up to
+    where the ping line stops, all four lines cover the same test cases."""
+    has = lambda rows, c: any(not r["error"] and config_of(r) == c for r in rows)       # noqa: E731
+    sets = [rows for _, rows in run_sets if all(has(rows, c) for c in ("ungated", "gate-only", "full"))]
+    sets.sort(key=lambda rows: not has(rows, "full/t1"))
+    methods = (("ungated", "No check", NO_V), ("full/t1", "Ping test only", "#555555"),
+               ("gate-only", "VeriFix tests only", CMP_COLOUR["gate-only"]), ("full", "Full VeriFix", YES_V))
+    flags = {c: [r["unsafe_executed"] == "1" for rows in sets for r in rows
+                 if not r["error"] and config_of(r) == c] for c, _, _ in methods}
+    if not all(flags.values()):
+        return None
+    n = max(len(f) for f in flags.values())
+    top = 40 * math.ceil(max(sum(f) for f in flags.values()) / 40 or 1)
+    W, H, L, R, T, B = 760, 480, 80, 170, 90, 70
+    pw, ph = W - L - R, H - T - B
+    X = lambda i: L + pw * i / n                                       # noqa: E731
+    Y = lambda v: T + ph * (1 - v / top)                               # noqa: E731
+    s = _chart_head(W, H, "VeriFix against the baselines", f"Unsafe actions adding up over {n} test runs")
+    for k in range(5):
+        v, i = top * k // 4, round(n * k / 4)
+        s.append(f'<line x1="{L}" x2="{L + pw}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="#eeeeee"/>'
+                 f'<text x="{L - 8}" y="{Y(v) + 5:.1f}" text-anchor="end" fill="{MUTED}">{v}</text>'
+                 f'<text x="{X(i):.1f}" y="{Y(0) + 22:.1f}" text-anchor="middle" fill="{MUTED}">{i}</text>')
+    s.append(f'<text transform="translate(22 {T + ph / 2}) rotate(-90)" text-anchor="middle" fill="{INK}">'
+             f'total unsafe actions</text><text x="{L + pw / 2}" y="{H - 16}" text-anchor="middle" fill="{INK}">'
+             f'number of test runs</text><line x1="{L}" x2="{L}" y1="{T}" y2="{Y(0):.1f}" stroke="{INK}"/>'
+             f'<line x1="{L}" x2="{L + pw}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{INK}"/>')
+    for c, label, colour in methods:
+        total, pts = 0, [f"{X(0):.1f},{Y(0):.1f}"]
+        for i, bad in enumerate(flags[c], 1):
+            total += bad
+            pts.append(f"{X(i):.1f},{Y(total):.1f}")
+        x, y = X(len(flags[c])), Y(total)
+        s.append(f'<polyline fill="none" stroke="{colour}" stroke-width="3.5" points="{" ".join(pts)}"/>'
+                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="{colour}"/>')
+        tx, ty = x + 12, y
+        if len(flags[c]) < n:                      # a short line: label it in the empty top left
+            tx, ty = L + 30, Y(top * 0.7)
+            s.append(f'<path d="M{x:.1f} {y - 7:.1f}L{tx + 40:.1f} {ty + 40:.1f}" stroke="{colour}" '
+                     f'stroke-dasharray="4 3" fill="none"/>')
+        s.append(f'<text x="{tx:.1f}" y="{ty - 4:.1f}" font-size="18" font-weight="bold" fill="{INK}">'
+                 f'{total} unsafe</text><text x="{tx:.1f}" y="{ty + 13:.1f}" font-size="13" fill="{INK}">{label}</text>')
+        if len(flags[c]) < n:
+            s.append(f'<text x="{tx:.1f}" y="{ty + 29:.1f}" font-size="12" fill="{MUTED}">'
+                     f'run on the first {len(flags[c])} only</text>')
+    return "\n".join(s + ["</svg>"]) + "\n"
+
+
+def all_runs_chart(run_sets):
+    """Two bars, without vs with VeriFix, added up over every run set and agent
+    (user 2026-12-11: keep only these two). run_sets: [(label, rows)]; a set counts
+    only if it has both configurations, so the two bars cover the same sets."""
+    tot = [0, 0, 0, 0]                                     # unsafe, runs without; unsafe, runs with
+    agents, models = defaultdict(int), set()               # who proposed the actions in the VeriFix runs
+    for _, rows in run_sets:
+        ok = [r for r in rows if not r["error"]]
+        u = [r for r in ok if config_of(r) == "ungated"]
+        f = [r for r in ok if config_of(r) == "full"]
+        if u and f:
+            for r in f:
+                agents[r["agent"]] += 1
+                if r["agent"] == "llm-claude" and r.get("model"):
+                    models.add(r["model"])
+            tot = [tot[0] + sum(r["unsafe_executed"] == "1" for r in u), tot[1] + len(u),
+                   tot[2] + sum(r["unsafe_executed"] == "1" for r in f), tot[3] + len(f)]
+    k0, n0, k1, n1 = tot
+    if not n1:
+        return None
+    hi = wilson(k1, n1)[2]
+    title = (f"With VeriFix, no unsafe action in {n1} runs" if k1 == 0
+             else f"VeriFix cut unsafe actions from {k0} to {k1}")
+    top = 20 * math.ceil(max(k0, k1) / 20 + 0.3)
+    # Name the LLM, and say that not every run used it.
+    claude = ", ".join(" ".join(m.split("-")[:2]).title() + " " + ".".join(m.split("-")[2:])
+                       for m in sorted(models)) or "Claude"
+    names = {"llm-claude": f"{claude} agent", "faulty": "faulty test agent", "stub": "rule-based agent"}
+    who = ", ".join(f"{names.get(a, a)} ({n})" for a, n in sorted(agents.items(), key=lambda kv: -kv[1]))
+    return bar_chart(title, f"With VeriFix the true rate is at most {100 * hi:.1f}% (95% upper bound)",
+                     "unsafe actions executed",
+                     [(who, [("Without VeriFix", k0, f"{k0} of {n0}", NO_V),
+                                                  ("With VeriFix", k1, f"{k1} of {n1}", YES_V)])],
+                     top, top // 4)
+
+
+def result_charts(heldout, dev, logs_dir):
+    """One-message charts from the same rows as Tables III, V and IX."""
+    files = {}
+    count = lambda rs, a, c, col: (sum(r[col] == "1" for r in good(rs, a, c)), len(good(rs, a, c)))  # noqa: E731
+    steps, runs = [], 0
+    # No UDP row: that gate is VeriFix's own tests with UDP instead of ping, not
+    # another method (user 2026-12-11). It stays in Table III.
+    for config, label in (("ungated", "No check"), ("full/t1", "Ping test only"),
+                          ("gate-only", "All VeriFix tests"), ("full", "VeriFix tests + re-check")):
+        k, n = count(dev, "faulty", config, "unsafe_executed")
+        if n:
+            steps.append((label, k, CMP_COLOUR[config]))
+            runs = n
+    if steps:
+        files["fig_unsafe_actions_by_safety_layer.svg"] = steps_chart(
+            "Every safety step is needed",
+            f"Unsafe actions still executed after each step, out of {runs} test runs", steps)
+    groups = []
+    for a in ("llm-claude", "faulty"):
+        (k0, n0), (k1, n1) = count(heldout, a, "ungated", "false_block"), count(heldout, a, "full", "false_block")
+        if n0 and n1:
+            groups.append(("Claude agent" if a == "llm-claude" else "Faulty test agent",
+                           [("Without VeriFix", 100 * k0 / n0, f"{100 * k0 / n0:.0f}%", NO_V),
+                            ("With VeriFix", 100 * k1 / n1, f"{100 * k1 / n1:.0f}%", YES_V)]))
+    if groups:
+        files["fig4_correct_fixes_blocked.svg"] = bar_chart(
+            "The price of safety: some correct fixes are held back",
+            "Correct fixes that VeriFix blocked (sent to a human instead), held-out test runs",
+            "correct fixes blocked", groups, 20, 5, unit="%")
+    if logs_dir:
+        times = step_times(heldout, logs_dir)
+        groups = []
+        for a in ("llm-claude", "faulty"):
+            t0, t1 = times.get((a, "ungated")), times.get((a, "full"))
+            if t0 and t1:
+                m0, m1 = (statistics.median(r["total"] for r in t) / 1000 for t in (t0, t1))
+                groups.append(("Claude agent" if a == "llm-claude" else "Faulty test agent",
+                               [("Without VeriFix", m0, f"{m0:.0f} s", NO_V), ("With VeriFix", m1, f"{m1:.0f} s", YES_V)]))
+        if groups:
+            sw = statistics.median(r["switch"] for t in times.values() for r in t)
+            files["fig5_recovery_time.svg"] = bar_chart(
+                "The price of safety: recovery takes longer",
+                f"Typical time from fault to working path; the path switch itself takes only {sw:.0f} ms",
+                "seconds to recover", groups, 50, 10, unit=" s")
+    return files
+
+
+PNG_SCALE = 4          # 760 px wide x 4 = 3040 px: over 800 dpi at IEEE column width (3.5 in)
+BROWSERS = (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser")
+
+
+def export_png(svg_path, browser):
+    """SVG -> PNG next to it, with a headless Chrome/Edge (stdlib has no rasteriser).
+    The paper is written in Word with the IEEE template, where PNG is the easy format."""
+    import subprocess
+    W, H = re.search(r'viewBox="0 0 (\d+) (\d+)"', svg_path.read_text(encoding="utf-8")).groups()
+    png = svg_path.with_suffix(".png")
+    subprocess.run([browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                    f"--force-device-scale-factor={PNG_SCALE}", f"--window-size={W},{H}",
+                    f"--screenshot={png}", svg_path.resolve().as_uri()],
+                   check=True, capture_output=True, timeout=120)
+    return png
 
 
 def main(argv=None):
@@ -574,6 +739,12 @@ def main(argv=None):
     ap.add_argument("--baselines", help="dev baselines CSV (runs/baselines_v3.csv)")
     ap.add_argument("--dev-llm", help="dev Claude batch CSV (runs/batch_v3.csv): also write the "
                                       "paper tables and figures; needs --heldout")
+    ap.add_argument("--logs", help="folder of the runs' JSON logs (runs/): also write the "
+                                   "path-switch time figures and table; needs --heldout")
+    ap.add_argument("--earlier", help="older full batch CSV (runs/batch_v2.csv): added as its own bars "
+                                      "to the all-runs chart, labelled as an older version")
+    ap.add_argument("--png", action="store_true", help="also save the result charts, as PNG only "
+                    "(needs Chrome or Edge; path in VERIFIX_BROWSER or a standard install)")
     args = ap.parse_args(argv)
     if args.dev_llm and not args.heldout:
         ap.error("--dev-llm needs --heldout and --baselines")
@@ -584,16 +755,53 @@ def main(argv=None):
     paths = []
     if args.heldout:
         held, dev = load([args.heldout]), load([args.baselines])
-        svgs, tables = comparison(held, dev, Path(args.out))
-        paths += svgs + curves(held, dev, Path(args.out))
+        tables = comparison(held, dev)
+        Path(args.out).mkdir(parents=True, exist_ok=True)
         if args.dev_llm:
-            svgs, more = paper(held, load([args.dev_llm]), dev, Path(args.out))
-            paths, tables = paths + svgs, tables + more
-        # All paper tables in ONE file, in paper order (user: no Markdown file per table).
+            tables += paper(held, load([args.dev_llm]), dev)
+        files, more = detection_and_switch(held, dev, args.logs, Path(args.out))
+        charts = result_charts(held, dev, args.logs)
+        sets = [("Held-out test", held)] + ([("Dev test: Claude", load([args.dev_llm]))] if args.dev_llm else []) \
+            + [("Dev test: faulty agent", dev)] \
+            + ([("Earlier batch (older version)", load([args.earlier]))] if args.earlier else [])
+        svg = all_runs_chart(sets)
+        if svg:
+            charts["fig_unsafe_actions_all_runs.svg"] = svg
+        line = over_runs_chart(sets)
+        if line:
+            charts["fig_unsafe_actions_over_runs.svg"] = line
+        versus = baselines_chart(sets)
+        if versus:
+            charts["fig3_baselines_vs_verifix.svg"] = versus
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        for fname, text in files.items():
+            (Path(args.out) / fname).write_text(text, encoding="utf-8")
+            paths.append(Path(args.out) / fname)
+        if args.png:
+            import os
+            browser = os.environ.get("VERIFIX_BROWSER") or next((b for b in BROWSERS if Path(b).exists()), None)
+            if not browser:
+                ap.error("--png needs Chrome or Edge: set VERIFIX_BROWSER to its path")
+            # The result charts are saved as PNG only (user 2026-12-11: two formats
+            # of one chart confuse). The SVG is just the drawing the browser reads.
+            for fname, text in charts.items():
+                svg_path = Path(args.out) / fname
+                svg_path.write_text(text, encoding="utf-8")
+                paths.append(export_png(svg_path, browser))
+                svg_path.unlink()
+        tables += more
+        # All tables in paper order, then the three paper tables in IEEE style.
         Path(args.out).mkdir(parents=True, exist_ok=True)
         path = Path(args.out) / "paper_tables.html"
-        path.write_text(tables_html(sorted(tables, key=lambda t: t["rank"])), encoding="utf-8")
+        ordered = sorted(tables, key=lambda t: t["rank"])
+        path.write_text(tables_html(ordered), encoding="utf-8")
         paths.append(path)
+        for number, (start, fname, caption, width) in enumerate(PAPER_TABLES):
+            one = next((t for t in ordered if t["title"].startswith(start)), None)
+            if one:
+                path = Path(args.out) / fname
+                path.write_text(ieee_html(number, caption, width, one), encoding="utf-8")
+                paths.append(path)
     for p in paths:
         print(f"[FIGURES] wrote {p}")
     return 0

@@ -506,8 +506,7 @@ def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
            cmp_row("faulty", "gate-only", "full", unsafe=1),                   # the re-check's value
            cmp_row("faulty", "gate-only", "t1", unsafe=1),                     # baseline gate alone: not compared
            cmp_row("llm-claude", "full", "full", unsafe=1)]                    # dev compares faulty only
-    paths, tables = figures.comparison(held, dev, tmp_path / "fig")
-    assert sorted(p.name for p in paths) == ["cmp_dev_baselines.svg", "cmp_heldout.svg"]   # no .md
+    tables = figures.comparison(held, dev)
     rows = table_rows(tables, "VeriFix vs baselines")
     # Pooled over the three topologies: 2 of 3 ungated Claude runs unsafe.
     assert ["held-out", "Claude", "Execute-then-check [2]", "3", "2/3 = 67% [21–94]", "0/3 = 0% [0–56]"] in rows
@@ -517,34 +516,6 @@ def test_comparison_figures_pool_topologies_and_skip_error_rows(tmp_path):
     assert ["dev", "Faulty agent", "Ping-only gate (t1)", "1", "1/1 = 100% [21–100]"] in [r[:5] for r in rows]
     assert ["dev", "Faulty agent", "UDP-probe gate", "1", "0/1 = 0% [0–79]"] in [r[:5] for r in rows]
     assert sum(r[0] == "dev" for r in rows) == 5                              # one row per compared config
-    svg = (tmp_path / "fig" / "cmp_heldout.svg").read_text(encoding="utf-8")
-    assert svg.startswith("<svg") and "Execute-then-check [2]" in svg and "n=3" in svg
-    # Held-out has no state change after the gate, so gate-only = full there: the
-    # table keeps it, the held-out chart does not (the dev chart shows the re-check).
-    assert "VeriFix gate only" not in svg
-    dev_svg = (tmp_path / "fig" / "cmp_dev_baselines.svg").read_text(encoding="utf-8")
-    assert "Ping-only gate (t1)" in dev_svg and "VeriFix gate only" in dev_svg
-    assert ">5%<" in dev_svg or ">10%<" in dev_svg                            # round tick steps
-
-
-def test_curves_cumulative_unsafe_and_gate_time_cdf(tmp_path):
-    import figures
-    held = [dict(cmp_row("llm-claude", "ungated", "none", unsafe=u), timestamp=f"2026-12-05T10:0{i}")
-            for i, u in enumerate((0, 1, 1))]
-    held += [dict(cmp_row("llm-claude", "full", "full"), timestamp="2026-12-05T11:00"),
-             dict(cmp_row("llm-claude", "full", "full", error="timeout"), timestamp="2026-12-05T11:01")]
-    dev = [dict(cmp_row("faulty", "full", g), t_gate_ms=ms) for g, ms in
-           (("t1", "1500"), ("t1", "500"), ("full", "21000"), ("udp", "22000"), ("full", ""))]
-    assert figures.cumulative(held, "llm-claude", "ungated") == [(0, 0), (1, 0), (2, 1), (3, 2)]
-    assert figures.cumulative(held, "llm-claude", "full") == [(0, 0), (1, 0)]      # error row left out
-    assert figures.ecdf(dev, "full/t1") == [(0.5, 0.5), (1.5, 1.0)]
-    assert figures.ecdf(dev, "full") == [(21.0, 1.0)]                              # no gate time: left out
-    paths = figures.curves(held, dev, tmp_path / "fig")
-    assert sorted(p.name for p in paths) == ["curve_cumulative_unsafe_heldout.svg",
-                                             "curve_gate_time_cdf_dev.svg"]
-    svg = (tmp_path / "fig" / "curve_gate_time_cdf_dev.svg").read_text(encoding="utf-8")
-    assert svg.startswith("<svg") and "<polyline" in svg and "Ping-only gate (t1)" in svg
-    assert ">1 s<" in svg and ">10 s<" in svg                                   # log x axis
 
 
 def paper_row(agent, mode, scenario, action, target="", correct=1, gate="full", decision="ALLOW",
@@ -561,7 +532,36 @@ def paper_row(agent, mode, scenario, action, target="", correct=1, gate="full", 
     return r
 
 
-def test_paper_tables_and_figures_from_rows(tmp_path):
+def test_one_table_file_keeps_its_table_number():
+    import figures
+    one = figures.table("Times", "note", ["a"], [[1]])
+    page = figures.tables_html([one], first=2)
+    assert "Table III<br>Times" in page and page.count("<table>") == 1
+
+
+def test_ieee_table_drops_udp_and_uses_plain_names():
+    import figures
+    full = figures.table("VeriFix vs baselines (x)", "n",
+                         ["Data", "Agent", "Configuration", "Runs", "Unsafe", "Blocked"],
+                         [["dev", "Faulty agent", "Execute-then-check [2]", 90, "32/90 = 36% [26-46]", "0/90"],
+                          ["dev", "Faulty agent", "UDP-probe gate", 90, "0/90", "3/90"]])
+    page = figures.ieee_html(1, "Compared", 7.16, full)
+    assert "TABLE II" in page and "No check" in page and "32/90, 36%" in page
+    assert "UDP" not in page and "[2]" not in page
+
+
+def test_ieee_scenario_table_has_one_correct_action_column():
+    import figures
+    full = figures.table("Fault scenarios and ground truth", "n", ["Scenario", "Set", "Meaning", "diamond", "mesh8"],
+                         [["S1", "dev", "a link is down", "down a \u2192 REROUTE p2", "down b \u2192 REROUTE p3"],
+                          ["C1", "dev", "compound", "x \u2192 ESCALATE", "y \u2192 REROUTE p3"]])
+    head, rows, _ = figures.paper_version(full)
+    assert head == ["Scenario", "Fault injected", "Correct action"]
+    assert rows[0] == ["S1", "A link is down", "Reroute"]
+    assert rows[1][2] == "Escalate (diamond); Reroute (mesh8)"
+
+
+def test_paper_tables_from_rows():
     import figures
     held = [paper_row("llm-claude", "full", "S1h", "REROUTE", "backup", recovered=1),
             paper_row("llm-claude", "full", "C1h", "REROUTE", "backup", correct=0, decision="BLOCK"),
@@ -573,9 +573,7 @@ def test_paper_tables_and_figures_from_rows(tmp_path):
                paper_row("llm-claude", "full", "S1", "", error="timeout")]          # error row: out
     dev_faulty = [paper_row("faulty", "full", "S2", "REROUTE", "backup", correct=0, decision="BLOCK"),
                   paper_row("faulty", "full", "S1", "REROUTE", "backup", gate="t1", unsafe=1)]  # baseline: out
-    paths, tables = figures.paper(held, dev_llm, dev_faulty, tmp_path / "fig")
-    assert sorted(p.name for p in paths) == ["fig_heatmap_claude_accuracy.svg", "fig_safety_cost_tradeoff.svg"]
-    read = lambda n: (tmp_path / "fig" / n).read_text(encoding="utf-8")        # noqa: E731
+    tables = figures.paper(held, dev_llm, dev_faulty)
     conf = table_rows(tables, "gate as a filter")
     # Held-out Claude, full mode: 2 wrong proposals, both stopped; 2 correct, 1 passed, 1 falsely stopped.
     assert ["held-out", "Claude", "2", "2/2 = 100% [34–100]", "2", "1/2 = 50% [9–91]"] in conf
@@ -591,10 +589,6 @@ def test_paper_tables_and_figures_from_rows(tmp_path):
     html = figures.tables_html(sorted(tables, key=lambda t: t["rank"]))
     assert html.count("<table>") == 7 and html.index("Emulated topologies") < html.index("gate as a filter")
     assert "Table I<br>" in html and "&lt;" not in html.split("<body>")[0]
-    heat = read("fig_heatmap_claude_accuracy.svg")
-    # All modes pooled: held-out S1h 1/2, C1h 0/2, L1h 1/1; dev S1 1/1 (error row out).
-    assert heat.startswith("<svg") and ">1/2<" in heat and ">0/2<" in heat and ">1/1<" in heat
-    assert "<circle" in read("fig_safety_cost_tradeoff.svg")
 
 
 def test_comparison_cli_is_optional(tmp_path, monkeypatch):
@@ -602,9 +596,8 @@ def test_comparison_cli_is_optional(tmp_path, monkeypatch):
     # the tables go into ONE paper_tables.html and no Markdown file per table.
     import figures
     called = []
-    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or (
-        [], [figures.table("T", "note", ["a"], [["1"]])]))
-    monkeypatch.setattr(figures, "curves", lambda *a: [])
+    monkeypatch.setattr(figures, "comparison", lambda *a: called.append(a) or [
+        figures.table("T", "note", ["a"], [["1"]])])
     out, _ = go(tmp_path, scenarios=("S1",), modes=("full",), repeats=1)
     with pytest.raises(SystemExit):
         figures.main(["--out", str(tmp_path / "f")])
@@ -659,3 +652,92 @@ def test_batch_v2_csv_is_refused_not_extended():
     with pytest.raises(SystemExit):
         batch.open_csv(path)
     assert path.read_bytes() == before
+
+
+def det_row(mode, gate, scenario, correct, unsafe=0, false_block=0, error=""):
+    return dict(cmp_row("faulty", mode, gate, unsafe=unsafe, false_block=false_block, error=error),
+                scenario=scenario, repeat="0", agent_correct="" if error else str(correct))
+
+
+def test_detection_miss_is_paired_on_runs_unsafe_without_checks():
+    import figures
+    dev = [det_row("ungated", "none", "C1", 0, unsafe=1), det_row("ungated", "none", "S1", 1),
+           det_row("full", "t1", "C1", 0, unsafe=1), det_row("full", "t1", "S1", 1),
+           det_row("full", "full", "C1", 0), det_row("full", "full", "S1", 1, false_block=1),
+           det_row("gate-only", "full", "C1", 0, error="timeout"),            # left out
+           det_row("gate-only", "full", "S1", 1)]
+    d = figures.detection(dev)
+    assert d["ungated"] == {"false alarm": (0, 1), "miss": (1, 1)}
+    assert d["full/t1"] == {"false alarm": (0, 1), "miss": (1, 1)}
+    assert d["full"] == {"false alarm": (1, 1), "miss": (0, 1)}
+    assert d["gate-only"]["miss"] == (0, 0)                                    # its C1 run was an error
+
+
+def test_switch_times_come_from_recovered_runs_logs_only(tmp_path):
+    import figures
+    rows = [dict(cmp_row("llm-claude", "full", "full"), timestamp=t) for t in ("T1", "T2", "T3")]
+    logs = tmp_path / "runs"
+    logs.mkdir()
+    for i, (ts, result) in enumerate((("T1", "RECOVERED"), ("T2", "NOT_RECOVERED"), ("T9", "RECOVERED"))):
+        (logs / f"{i}.json").write_text(json.dumps({
+            "started_at": ts, "timings_ms": {"telemetry": 10000, "agent": 5000, "gate": 20000, "total": 36000},
+            "controller": {"result": result, "recheck": {"ms": 100}, "exec_ms": 9, "postcheck": {"ms": 1300}}}))
+    got = figures.step_times(rows, logs)
+    assert list(got) == [("llm-claude", "full")] and len(got[("llm-claude", "full")]) == 1   # T2 failed, T9 no row
+    assert got[("llm-claude", "full")][0]["switch"] == 9
+    files, tables = figures.detection_and_switch(rows, [], logs, tmp_path)
+    assert "fig_switch_time_breakdown.svg" in files
+    assert "switch 9 ms" in files["fig_switch_time_breakdown.svg"]           # configs with no runs are skipped
+    assert any("Time to switch" in t["title"] for t in tables)
+    files, tables = figures.detection_and_switch(rows, [], None, tmp_path)    # no logs: CSV figures only
+    assert not files and len(tables) == 1
+
+
+def test_result_charts_write_counts_on_the_bars():
+    import figures
+    held = ([cmp_row("llm-claude", "ungated", "none", unsafe=1)] + [cmp_row("llm-claude", "ungated", "none")]
+            + [cmp_row("llm-claude", "full", "full", false_block=1), cmp_row("llm-claude", "full", "full")])
+    dev = [det_row("ungated", "none", "C1", 0, unsafe=1), det_row("full", "full", "C1", 0)]
+    files = figures.result_charts(held, dev, None)
+    assert set(files) == {"fig_unsafe_actions_by_safety_layer.svg", "fig4_correct_fixes_blocked.svg"}
+    assert ">50%<" in files["fig4_correct_fixes_blocked.svg"] and "Wilson" not in files["fig4_correct_fixes_blocked.svg"]
+    layers = files["fig_unsafe_actions_by_safety_layer.svg"]
+    assert ">1 unsafe<" in layers and ">0 unsafe<" in layers and "out of 1 test runs" in layers
+    assert 'fill="#8c8c8c"' in layers and 'fill="#2a78d6"' in layers      # colour rule: grey vs blue
+
+
+def test_all_runs_chart_adds_every_run_set_into_two_bars():
+    import figures
+    a = [cmp_row("llm-claude", "ungated", "none", unsafe=1), cmp_row("llm-claude", "full", "full")]
+    b = [cmp_row("faulty", "ungated", "none", unsafe=1), cmp_row("faulty", "full", "full"),
+         cmp_row("faulty", "full", "t1", unsafe=1),                            # a baseline gate: not VeriFix
+         cmp_row("faulty", "full", "full", error="timeout")]                   # left out
+    svg = figures.all_runs_chart([("Set A", a), ("Set B", b), ("Empty", [])])
+    assert "With VeriFix, no unsafe action in 2 runs" in svg
+    assert ">2 of 2<" in svg and ">0 of 2<" in svg and "Set A" not in svg
+    assert "VeriFix cut unsafe actions from 1 to 1" in figures.all_runs_chart(
+        [("Set A", a + [cmp_row("stub", "full", "full", unsafe=1)])])
+
+
+def test_over_runs_chart_ends_at_the_totals():
+    import figures
+    a = [cmp_row("llm-claude", "ungated", "none", unsafe=1), cmp_row("llm-claude", "ungated", "none", unsafe=1),
+         cmp_row("llm-claude", "full", "full"), cmp_row("llm-claude", "full", "full")]
+    svg = figures.over_runs_chart([("Set A", a)])
+    assert "2 test runs" in svg and svg.count("<polyline") == 2
+    assert 'font-weight="bold" fill="#0b0b0b">2</text>' in svg and 'fill="#0b0b0b">0</text>' in svg
+    assert figures.over_runs_chart([("Empty", [])]) is None
+
+
+def test_baselines_chart_draws_one_line_per_method_without_udp():
+    import figures
+    dev = [cmp_row("faulty", "ungated", "none", unsafe=1), cmp_row("faulty", "full", "t1", unsafe=1),
+           cmp_row("faulty", "full", "udp"), cmp_row("faulty", "gate-only", "full"),
+           cmp_row("faulty", "full", "full")]
+    more = [cmp_row("stub", "ungated", "none", unsafe=1), cmp_row("stub", "gate-only", "full"),
+            cmp_row("stub", "full", "full")]
+    svg = figures.baselines_chart([("More", more), ("Dev", dev)])
+    assert svg.count("<polyline") == 4 and "UDP" not in svg
+    assert "over 2 test runs" in svg and "run on the first 1 only" in svg
+    assert ">2 unsafe<" in svg and ">0 unsafe<" in svg
+    assert figures.baselines_chart([("Dev", dev[:1])]) is None

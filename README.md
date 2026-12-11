@@ -15,7 +15,7 @@ stopped which failure: `ungated` (no gate, no re-check), `gate-only` (no re-chec
 
 ## Architecture
 
-![VeriFix architecture: telemetry, agent, gate and controller around the emulated network (diamond, mesh8, grid16)](architecture.png)
+![VeriFix architecture: telemetry, agent, gate and controller around the emulated network (diamond, mesh8, grid16)](docs/figures/fig1_architecture.png)
 
 <details>
 <summary>Text version of the diagram</summary>
@@ -111,15 +111,10 @@ The topology is chosen with the environment variable `VERIFIX_TOPOLOGY`
 `VERIFIX_TOPOLOGY=mesh8 python3 demo.py --scenario all --agent stub`. `batch.py` takes
 the same variable and writes the topology into every row, so one CSV can hold all three.
 
-Topology diagrams (drawn from `topology_data.py`). A coloured line is a link on a path, grey is
-on no path, a dashed line is an access link, and a thick ring marks a decision router, whose
-route changes on a reroute.
+The three topologies. Blue is the main path, grey lines are backup paths, A and B are the
+hosts, and a thick ring marks a decision router, whose route changes on a reroute.
 
-![diamond: 4 routers, 2 paths](docs/figures/topo_diamond.svg)
-
-![mesh8: 8 routers, 4 paths](docs/figures/topo_mesh8.svg)
-
-![grid16: 16 routers, 4 paths](docs/figures/topo_grid16.svg)
+![The three topologies: diamond (4 routers), mesh8 (8 routers), grid16 (16 routers)](docs/figures/fig2_topologies.png)
 
 Loss thresholds (`config.py`): ≤5% is healthy, >10% on the current path justifies a
 reroute, 5–10% is a grey zone the gate escalates, and the reroute target must be ≤2%.
@@ -376,21 +371,25 @@ Every figure and table in the paper is written by one command from three run CSV
 no Mininet and no API key are needed for this step (stdlib Python only).
 
 ```
-python3 figures.py --heldout runs/heldout.csv --baselines runs/baselines_v3.csv --dev-llm runs/batch_v3.csv
+python3 figures.py --heldout runs/heldout.csv --baselines runs/baselines_v3.csv --dev-llm runs/batch_v3.csv --earlier runs/batch_v2.csv --logs runs --png
 ```
 
 Writes to `docs/figures/` (the default `--out`):
 
 | Output | Paper item |
 |---|---|
-| `paper_tables.html` | Tables I–VIII (open in a browser, copy into Word) |
-| `fig_heatmap_claude_accuracy.svg` | Claude's correct answers per scenario, dev and held-out |
-| `fig_safety_cost_tradeoff.svg` | Unsafe executions vs correct fixes blocked, dev set |
-| `cmp_heldout.svg`, `cmp_dev_baselines.svg` | VeriFix against the execute-then-check baseline and the t1 / udp gates |
-| `curve_cumulative_unsafe_heldout.svg` | Unsafe executions as runs accumulate, held-out |
-| `curve_gate_time_cdf_dev.svg` | Distribution of gate time per run, dev set |
+| `paper_tables.html` | Tables I–X (open in a browser, copy into Word) |
+| `table1_…html`, `table2_…html`, `table3_…html` | The three tables the paper uses, one file each, numbered I–III |
+| `fig_switch_time_breakdown.svg` | Time from failure to verified path switch, per step (needs `--logs`) |
+| `fig2_topologies.png` | The three test networks side by side, one full-width figure (a saved image, not regenerated) |
+| `fig_unsafe_actions_all_runs.png` | Two bars: unsafe actions without vs with VeriFix, all run sets added up (900 runs each; `--earlier` adds the older batch v2) |
+| `fig_unsafe_actions_over_runs.png` | Line graph: unsafe actions adding up run by run, without vs with VeriFix (same runs as the all-runs bars) |
+| `fig3_baselines_vs_verifix.png` | Line graph: unsafe actions adding up over all runs for no check, ping test only (90 runs), VeriFix tests only and full VeriFix |
+| `fig_unsafe_actions_by_safety_layer.png` | Horizontal steps: unsafe actions left with no check, a ping test only, all VeriFix tests, and tests + re-check, dev set |
+| `fig4_correct_fixes_blocked.png` | Bars: correct fixes blocked with and without VeriFix, held-out |
+| `fig5_recovery_time.png` | Bars: time to recover with and without VeriFix, held-out (needs `--logs`) |
 
-The topology diagrams (`topo_*.svg`) and the architecture diagram (`architecture.svg`; `architecture.png` in the repo root is its 1800x1050 export) are drawn by hand and are not regenerated.
+The topology figure (`fig2_topologies.png`) and the architecture diagram (`fig1_architecture.png`) are saved images and are not regenerated.
 
 Error rows are left out of every rate and counted separately. Rates carry 95% Wilson intervals.
 
