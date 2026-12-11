@@ -11,31 +11,45 @@ safety costs. The same content, with the drawn comparison chart, is in the "Rela
 
 | Paper | Venue, year | What it does | Where VeriFix goes further |
 |---|---|---|---|
-| [1] Dai et al., VISTA | IEEE TNSM, 2026 | Belief graph plus a counterfactual verifier that gates each write; NetArena benchmark, one 7B model. Its own ablation finds "the gate itself does not move the safety rate"; about 13x latency; about 70% refusals on routing and Kubernetes tasks | On a running emulated network, our gate alone cut unsafe executions from 15.7% to 6.7%, and gate plus re-check to 0 of 300, at 7.0% false blocks |
+| [1] Dai et al., VISTA | IEEE TNSM, 2026 | Belief graph plus a counterfactual verifier that gates each write; NetArena benchmark, one 7B model. Its own ablation finds "the gate itself does not move the safety rate"; about 13x latency; about 70% refusals on routing and Kubernetes tasks | On a running emulated network, on unseen scenarios, unsafe executions fell from 38 of 280 runs (14%) with no check to 0 of 280 with VeriFix, at 29 of 280 (10%) correct fixes blocked; on development scenarios the gate alone let 15 of 180 through and the re-check stopped all 15 |
 | [2] Avgerinos et al., ARM | IEEE Internet of Things Journal, 2026 | LLM root-cause analysis and mitigation via MCP tools on a cloud-edge/IoT cluster; 52.9% of SLA violations identified, 70.7% mitigated; validation after interventions | Checks every action before execution with independent probes, re-checks at execution time, and measures what each layer stops |
-| [3] Shraga et al., Approved Too Late | IEEE ACSOS, 2026 | LLM guardrail approvals go stale before actuation (verdict change 5.3-48.4% in five simulated systems); estimates each approval's validity horizon | Measures the hazard on a network: gate-only mode executed 20 approvals that went stale; full mode's re-check of live state refused all 20 |
+| [3] Shraga et al., Approved Too Late | IEEE ACSOS, 2026 | LLM guardrail approvals go stale before actuation (verdict change 5.3-48.4% in five simulated systems); estimates each approval's validity horizon | Measures the hazard on a network: gate-only mode executed 15 approvals that went stale (scenario S3, 180 development runs); full mode's re-check of live state refused all 15 |
 | [4] Ikeuchi et al. | IEEE ICCCN, 2026 | LLM agent recovers interface/link failures on a Cisco Modeling Labs digital twin; safety from stage constraints on which tools the agent may call | Verification is independent of the agent: the agent must predict test results that a separate gate measures |
 | [5] Chen et al., Feasibility-Shielded 6G | EuCNC/6G Summit, 2026 | Feasibility shield validates actions by short-horizon simulation before execution; +38.83 points packet delivery, n = 5 runs | Verifies with real probes on the network, not a simulation; 900 episodes with confidence intervals, an ablation and the cost of safety |
 
-**Reading status (2026-12-10).** [3] was read in full (arXiv HTML v1; ACSOS 2026 acceptance stated there).
-[1], [2], [4], [5]: the full text is behind IEEE Xplore sign-in, so only the official IEEE abstract was read
-(plus, for [1], the authors' GitHub README and methodology). Every claim in the table above matches those
-abstracts; [5]'s baseline is "no intervention" (n = 5). Read the four full texts through institutional
-access before submission.
+**Reading status (2026-12-11).** All five core papers read in full: [3] on arXiv (HTML v1), [1], [2], [4], [5]
+on IEEE Xplore through institutional access. Every claim in the table above matches the full texts.
+
+**What the full texts add (2026-12-11):**
+- [1] VISTA: the gate checks a counterfactual built from cached belief, not the live network. Its own
+  limitations say "the verifier certifies its own counterfactual, not the network" and that staleness between
+  read and commit "remains unmeasured" (capacity planning is a static snapshot). The "gate does not move the
+  safety rate" ablation is on capacity planning only, where the gate filters a fixed candidate pool. Routing
+  recovery also runs on Mininet (2-4 switches), single seed, n = 150, refusal 0.65.
+- [2] ARM: Kubernetes, not a network. GPT-5 and GPT-5-mini; 60 fault scenarios. No check before execution (per-tool
+  human approval "can be configured" but is not evaluated); success is judged by re-measuring metrics afterwards.
+  Its future work: "formalize and evaluate safety safeguards around high-impact actions".
+- [4] Ikeuchi: six Cisco routers on CML, 19 failure cases, four LLMs (incl. Claude Opus 4.5 and Sonnet 4.5),
+  temperature 0. Control actions run directly, then a health check; wrong shutdowns "irreversibly" worsen the
+  network (most frequent failure mode). Its future work: "stronger pre-action verification".
+- [5] 6G shield: everything runs in a SimPy simulator (the "physical" network is simulated too). A NOT_RECOMMENDED
+  verdict is returned to the LLM, which "heeded" it in every run; CAUTION (mixed effect) still executes.
+  No run with the shield turned off. Its future work: adversarial tests "where the LLM is deliberately prompted
+  to generate harmful actions", which our faulty agent does.
 
 ## Safety properties covered
 
-Y = yes, P = partly, X = no (works otherwise), - = not stated in the abstract.
+Y = yes, P = partly, X = no (works otherwise), - = not stated. Updated from the full texts on 2026-12-11.
 
 | Property | VISTA [1] | ARM [2] | Too Late [3] | Ikeuchi [4] | 6G Shield [5] | VeriFix |
 |---|---|---|---|---|---|---|
-| Checks each action before execution | Y | - | Y | P | Y | Y |
-| Checks with live network measurements | X | - | X | - | X | Y |
-| Re-checks state at execution time | - | - | P | - | - | Y |
-| Verifies the effect after execution | - | Y | - | - | - | Y |
-| Ablation of safety components | Y | - | - | - | - | Y |
-| Reports the cost of safety | Y | - | - | - | - | Y |
-| **Fully covered** | **3/6** | **1/6** | **1/6** | **0/6** | **1/6** | **6/6** |
+| Checks each action before execution | Y | X | Y | P | Y | Y |
+| Checks with live network measurements | X | X | X | X | X | Y |
+| Re-checks state at execution time | X | X | P | X | X | Y |
+| Verifies the effect after execution | X | Y | - | Y | P | Y |
+| Ablation of safety components | Y | X | - | X | X | Y |
+| Reports the cost of safety | Y | X | - | X | X | Y |
+| **Fully covered** | **3/6** | **1/6** | **1/6** | **1/6** | **1/6** | **6/6** |
 
 ## Supporting work (15 papers)
 - Surveys and requirements: LLMs for network and service management [6], telecom [7], networking [8]; operator
@@ -46,18 +60,38 @@ Y = yes, P = partly, X = no (works otherwise), - = not stated in the abstract.
   invariant-based validation with abstention [13]; zero-touch configuration [14]; intent life-cycle management
   on a 5G testbed [15].
 - Verification and assurance beside the LLM: closed-loop KPI assurance [16]; verifier feedback into configuration
-  updates [17]; a deterministic module that gates agent output [18].
+  updates [17]; a deterministic module that gates root-cause-analysis agent output on evidence binding [18].
 - Evaluation and guardrails: execution-based remediation testbed with 900 runs [19]; review of guardrails for 6G
   agents [20].
+
+**Supporting papers checked (2026-12-11).** Read in full on IEEE Xplore: [17], [18], [20]. Abstract and
+publisher page only (ACM PDFs blocked to automated reading, OperAID PDF would not render): [10]-[13], [19].
+All the claims above match what was read. What the reading adds, and how to cite safely:
+- [17] Artanis: the verifier is a trained neural model that checks configuration updates offline (OMNeT++
+  simulation, plus an enterprise deployment); its feedback is used as a training reward (GRPO). Nothing
+  re-checks the live network at execution time.
+- [18] VETRA: the gate checks that each claim cites real evidence (IDs exist, SHA-256 hashes match); in its
+  own words it makes no claim about whether the conclusion is right. Root-cause analysis only; it runs no
+  actions. Do not call it an action-safety gate.
+- [20] Tang et al.: a review with no experiments or system of its own. It lists digital-twin checks and runtime
+  guards for agents that act on the network, and notes the costs of guardrails (false positives, latency).
+  Cite it as a review, not as a gate.
+- [12] Confucius: deployed at Meta for two years with 60+ applications; validation feeds errors back to the
+  LLM so it can correct itself. [13] MeshAgent: invariants used as constraints for generation and validation,
+  abstains when confidence is low; >95% accuracy on three network management applications.
+  [19] OperAID: Kubernetes running Open5GS, five open LLMs, 3 faults, 900 runs; success is judged by running
+  checks after the fix. Whether it checks before execution is not stated in the abstract, so do not claim it.
 
 ## Paragraph for the paper
 LLM agents are being applied across network management [6]-[8], from configuration [10], [11], [14] and intent
 handling [15], [16] to production operations [12] and fault remediation [2], [4], [19]. Because their outputs
 contain errors [10], [11], several works place a check beside the model: verifier feedback [11], [17], invariants
-and abstention [13], deterministic gates [18], [20], simulation-based shields [5] and counterfactual verifiers [1].
-Two gaps remain. First, it is rarely measured which safety component causes the gain; VISTA's ablation even found
-that its gate did not change the safety rate [1]. Second, approvals can become stale before execution [3], but
-this has not been measured on a network. VeriFix addresses both with an ungated / gate-only / full ablation on an
+and abstention [13], deterministic evidence gates [18], guardrails reviewed in [20], simulation-based shields [5]
+and counterfactual verifiers [1].
+Two gaps remain. First, it is rarely measured which safety component causes the gain; on a static
+capacity-planning task, VISTA's ablation found that its gate did not change the safety rate [1]. Second,
+approvals can become stale before execution [3]; VISTA leaves this staleness unmeasured [1], and it has not
+been measured on a running network. VeriFix addresses both with an ungated / gate-only / full ablation on an
 emulated network, and it reports the cost of safety as false blocks and added latency.
 
 ## References
