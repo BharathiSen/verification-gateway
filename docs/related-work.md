@@ -82,6 +82,23 @@ All the claims above match what was read. What the reading adds, and how to cite
   [19] OperAID: Kubernetes running Open5GS, five open LLMs, 3 faults, 900 runs; success is judged by running
   checks after the fix. Whether it checks before execution is not stated in the abstract, so do not claim it.
 
+**Second check (2026-12-19), for the paper draft.** Full text read from open copies: [6] (arXiv 2412.19823),
+[7] (arXiv 2405.10825), [8] (arXiv 2311.17474), [9] (author PDF), [11] (arXiv 2307.04945), [13] (author PDF),
+[14] (arXiv 2408.13298). Findings:
+- [8] is not a survey: it overviews LLMs for networking and proposes the ChatNet framework. Cite it that way.
+- [9] derives requirements from discussions with operators of a large public cloud; a helper must be
+  iterative, reliable and safe ("should not worsen the situation"), and adaptive.
+- [11] tests GPT-4 only: GPT-4 alone made serious errors; localized verifier feedback corrected them. Do not
+  write that a verifier is needed in general.
+- [6] full title adds ": Application Insights, Challenges, and Future Directions".
+- [19] (OperAID README, github.com/EricssonResearch/operaid): 5G core (Open5GS) on Kubernetes; proposed kubectl
+  commands are executed directly, success judged by health checks after the fix; venue per its BibTeX is the
+  IEEE NetSoft Trust 6G-Net workshop; authors A. G. de Castro, K. Vandikas, S. Ferlin-Reiter, M. Chiesa,
+  C. E. Rothenberg.
+- Not read: [10] and [12] (ACM pages refuse automated reading; cite only what their abstracts say),
+  [15] (EURECOM copy rate-limited; publisher page confirms an LLM-centric intent life-cycle architecture
+  validated on the EURECOM 5G facility), [16] (no open copy found; cited by topic only).
+
 ## Paragraph for the paper
 LLM agents are being applied across network management [6]-[8], from configuration [10], [11], [14] and intent
 handling [15], [16] to production operations [12] and fault remediation [2], [4], [19]. Because their outputs

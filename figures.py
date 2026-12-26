@@ -770,7 +770,9 @@ def main(argv=None):
         line = over_runs_chart(sets)
         if line:
             charts["fig_unsafe_actions_over_runs.svg"] = line
-        versus = baselines_chart(sets)
+        # Fig. 3 leaves out the earlier batch: it used an older prompt, so mixing it
+        # in would compare versions as well as methods (user 2026-12-19).
+        versus = baselines_chart([s for s in sets if not s[0].startswith("Earlier batch")])
         if versus:
             charts["fig3_baselines_vs_verifix.svg"] = versus
         Path(args.out).mkdir(parents=True, exist_ok=True)
