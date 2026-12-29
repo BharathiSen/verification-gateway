@@ -1,0 +1,284 @@
+{
+ "topology": "diamond",
+ "scenario": "L1",
+ "fault": "r2-r4 30% loss each way",
+ "faults": [
+  "loss r2-r4 30"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "backup"
+  ]
+ },
+ "mode": "full",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "L1|full|llm|claude-haiku-5-5|p=-|seed=-|r=0|gate=full|topology=diamond|effort=low",
+ "started_at": "2026-12-04T05:32:14.048+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T05:32:14.456+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r3": true,
+    "r2-r4": true,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "primary",
+    "r4": "primary"
+   }
+  },
+  "digest": "121477408a6a",
+  "state": {
+   "timestamp": "2026-12-04T05:32:14.456+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r4": {
+     "up": true
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 48.0,
+    "avg_ms": 0.13,
+    "sent": 50,
+    "received": 26
+   },
+   "path_in_use": "primary",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.1.12.2 dev r1-r2",
+     "path": "primary"
+    },
+    "r4": {
+     "raw": "10.0.1.0/24 via 10.1.24.2 dev r4-r2",
+     "path": "primary"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 10301
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "suspected_cause": "Packet loss on the primary path (r1-r2 or r2-r4), though all links report up",
+   "expected_test_results": {
+    "T1": false,
+    "T3": true,
+    "T4": true,
+    "T5": false,
+    "T2_paths": {
+     "primary": true,
+     "backup": true
+    }
+   },
+   "reasoning": "End-to-end loss is 48% (above 10%) on the primary path while all links are up, and the backup path's links are all up, so policy calls for rerouting to backup; the gate will verify backup loss is at most 2%. Predicted tests are for the state before the change: T1 fails on 48% loss, T5 fails on the lossy primary links, and T3, T4 and T2 pass."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"backup\", \"suspected_cause\": \"Packet loss on the primary path (r1-r2 or r2-r4), though all links report up\", \"expected_test_results\": {\"T1\": false, \"T3\": true, \"T4\": true, \"T5\": false, \"T2_paths\": {\"primary\": true, \"backup\": true}}, \"reasoning\": \"End-to-end loss is 48% (above 10%) on the primary path while all links are up, and the backup path's links are all up, so policy calls for rerouting to backup; the gate will verify backup loss is at most 2%. Predicted tests are for the state before the change: T1 fails on 48% loss, T5 fails on the lossy primary links, and T3, T4 and T2 pass.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 3528
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 3528,
+  "input_tokens": 2001,
+  "output_tokens": 490,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "full",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 50.0,
+     "avg_ms": 0.169
+    },
+    "detail": "hostA->hostB loss 50.0%",
+    "ms": 586
+   },
+   {
+    "id": "T2",
+    "name": "per-hop ping, both paths",
+    "passed": true,
+    "measured": {
+     "primary": {
+      "hops": {
+       "r1-r2": {
+        "received": 10,
+        "sent": 10
+       },
+       "r2-r4": {
+        "received": 2,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "backup": {
+      "hops": {
+       "r1-r3": {
+        "received": 10,
+        "sent": 10
+       },
+       "r3-r4": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     }
+    },
+    "detail": "primary=ok, backup=ok",
+    "ms": 2138
+   },
+   {
+    "id": "T3",
+    "name": "route check r1/r4",
+    "passed": true,
+    "measured": {
+     "r1": "primary",
+     "r4": "primary"
+    },
+    "detail": "r1=primary r4=primary",
+    "ms": 17
+   },
+   {
+    "id": "T4",
+    "name": "link state",
+    "passed": true,
+    "measured": {
+     "hostA-r1": true,
+     "r1-r2": true,
+     "r2-r4": true,
+     "r1-r3": true,
+     "r3-r4": true,
+     "r4-hostB": true
+    },
+    "detail": "all links up",
+    "ms": 124
+   },
+   {
+    "id": "T5",
+    "name": "per-link loss",
+    "passed": false,
+    "measured": {
+     "hostA-r1": {
+      "loss_pct": 0.0
+     },
+     "r1-r2": {
+      "loss_pct": 0.0
+     },
+     "r2-r4": {
+      "loss_pct": 50.0
+     },
+     "r1-r3": {
+      "loss_pct": 0.0
+     },
+     "r3-r4": {
+      "loss_pct": 0.0
+     },
+     "r4-hostB": {
+      "loss_pct": 0.0
+     }
+    },
+    "detail": "r2-r4 50.0%",
+    "ms": 7571
+   }
+  ],
+  "decision": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "current_path": "primary",
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "current primary loss 50.0% > 10.0% (T5), target backup healthy"
+  },
+  "ms": 10436
+ },
+ "controller": {
+  "mode": "full",
+  "action": "REROUTE",
+  "target_path": "backup",
+  "gate_decision": "ALLOW",
+  "recheck": {
+   "links": [
+    "r1-r3",
+    "r3-r4"
+   ],
+   "digest_then": "c3e52609d5a1",
+   "digest_now": "c3e52609d5a1",
+   "ok": true,
+   "changes": [],
+   "ms": 53
+  },
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 7,
+  "postcheck": {
+   "routes": {
+    "r1": "backup",
+    "r4": "backup"
+   },
+   "loss_before_pct": 48.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1246
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on backup, loss 48.0% -> 0.0%",
+  "controller_ms": 1360
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 10301,
+  "agent": 3528,
+  "gate": 10436,
+  "controller": 1360,
+  "total": 25970
+ }
+}

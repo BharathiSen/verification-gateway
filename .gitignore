@@ -11,9 +11,18 @@ docs/*
 # Paper figures are results the user wants tracked.
 !docs/figures/
 
-# Run logs are produced per run; never commit them as "results".
+# Run logs are produced per run, so new ones stay ignored.
 runs/*
 !runs/.gitkeep
+# Exception: the logs behind the paper (3 CSVs + their 2,160 JSON logs, 4-6 Dec 2026).
+# The time ranges leave out the pilot logs (04 Dec, 04 h UTC) and demo logs (06 Dec, 14 h UTC).
+!runs/heldout.csv
+!runs/baselines_v3.csv
+!runs/batch_v3.csv
+!runs/20261204T0[5-9]*.json
+!runs/20261204T1*.json
+!runs/20261205T*.json
+!runs/20261206T0*.json
 
 # Python
 __pycache__/

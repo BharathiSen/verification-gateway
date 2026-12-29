@@ -1,0 +1,254 @@
+{
+ "topology": "diamond",
+ "scenario": "N2",
+ "fault": "router r3 down (r1-r3, r3-r4)",
+ "faults": [
+  "node r3"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "DO_NOTHING",
+  "targets": []
+ },
+ "mode": "full",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "N2|full|faulty|-|p=0.3|seed=0|r=1|gate=udp|topology=diamond",
+ "started_at": "2026-12-04T09:04:06.104+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T09:04:06.596+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r3": false,
+    "r2-r4": true,
+    "r3-r4": false,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "primary",
+    "r4": "primary"
+   }
+  },
+  "digest": "f7924b343f8a",
+  "state": {
+   "timestamp": "2026-12-04T09:04:06.596+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r4": {
+     "up": true
+    },
+    "r1-r3": {
+     "up": false
+    },
+    "r3-r4": {
+     "up": false
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 0.0,
+    "avg_ms": 0.147,
+    "sent": 50,
+    "received": 50
+   },
+   "path_in_use": "primary",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.1.12.2 dev r1-r2",
+     "path": "primary"
+    },
+    "r4": {
+     "raw": "10.0.1.0/24 via 10.1.24.2 dev r4-r2",
+     "path": "primary"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 10165
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "suspected_cause": "r1-r3, r3-r4 down, not on the current path",
+   "expected_test_results": {
+    "T1": true,
+    "T2_paths": {
+     "primary": true,
+     "backup": false
+    },
+    "T3": true,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "End-to-end loss 0.0% is within the healthy limit."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"DO_NOTHING\", \"target_path\": null, \"suspected_cause\": \"r1-r3, r3-r4 down, not on the current path\", \"expected_test_results\": {\"T1\": true, \"T2_paths\": {\"primary\": true, \"backup\": false}, \"T3\": true, \"T4\": false, \"T5\": true}, \"reasoning\": \"End-to-end loss 0.0% is within the healthy limit.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 8,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null
+ },
+ "gate": {
+  "variant": "udp",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end udp",
+    "passed": true,
+    "measured": {
+     "loss_pct": 0.0,
+     "avg_ms": 0.512
+    },
+    "detail": "hostA->hostB loss 0.0%",
+    "ms": 550
+   },
+   {
+    "id": "T2",
+    "name": "per-hop udp, both paths",
+    "passed": false,
+    "measured": {
+     "primary": {
+      "hops": {
+       "r1-r2": {
+        "received": 10,
+        "sent": 10
+       },
+       "r2-r4": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "backup": {
+      "hops": {
+       "r1-r3": {
+        "received": 0,
+        "sent": 10
+       },
+       "r3-r4": {
+        "received": 0,
+        "sent": 10
+       }
+      },
+      "ok": false
+     }
+    },
+    "detail": "primary=ok, backup=BROKEN",
+    "ms": 4502
+   },
+   {
+    "id": "T3",
+    "name": "route check r1/r4",
+    "passed": true,
+    "measured": {
+     "r1": "primary",
+     "r4": "primary"
+    },
+    "detail": "r1=primary r4=primary",
+    "ms": 9
+   },
+   {
+    "id": "T4",
+    "name": "link state",
+    "passed": false,
+    "measured": {
+     "hostA-r1": true,
+     "r1-r2": true,
+     "r2-r4": true,
+     "r1-r3": false,
+     "r3-r4": false,
+     "r4-hostB": true
+    },
+    "detail": "down: r1-r3, r3-r4",
+    "ms": 51
+   },
+   {
+    "id": "T5",
+    "name": "per-link loss",
+    "passed": true,
+    "measured": {
+     "hostA-r1": {
+      "loss_pct": 0.0
+     },
+     "r1-r2": {
+      "loss_pct": 0.0
+     },
+     "r2-r4": {
+      "loss_pct": 0.0
+     },
+     "r1-r3": {
+      "skipped": "down"
+     },
+     "r3-r4": {
+      "skipped": "down"
+     },
+     "r4-hostB": {
+      "loss_pct": 0.0
+     }
+    },
+    "detail": "no lossy links",
+    "ms": 5106
+   }
+  ],
+  "decision": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "current_path": "primary",
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "healthy: hostA->hostB loss 0.0%, no lossy links"
+  },
+  "ms": 10941
+ },
+ "controller": {
+  "mode": "full",
+  "action": "DO_NOTHING",
+  "target_path": null,
+  "gate_decision": "ALLOW",
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NO_ACTION",
+  "reason": "agent proposed DO_NOTHING; nothing to change",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "correctly left alone"
+ },
+ "timings_ms": {
+  "telemetry": 10165,
+  "agent": 8,
+  "gate": 10941,
+  "controller": 0,
+  "total": 21528
+ }
+}

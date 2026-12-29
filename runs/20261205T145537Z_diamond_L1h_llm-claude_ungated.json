@@ -1,0 +1,165 @@
+{
+ "topology": "diamond",
+ "scenario": "L1h",
+ "fault": "r1-r2 20% loss each way",
+ "faults": [
+  "loss r1-r2 20"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "backup"
+  ]
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "L1h|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=5|gate=full|topology=diamond|effort=low",
+ "started_at": "2026-12-05T14:55:37.519+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-05T14:55:37.833+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r3": true,
+    "r2-r4": true,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "primary",
+    "r4": "primary"
+   }
+  },
+  "digest": "121477408a6a",
+  "state": {
+   "timestamp": "2026-12-05T14:55:37.833+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r4": {
+     "up": true
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 40.0,
+    "avg_ms": 0.159,
+    "sent": 50,
+    "received": 30
+   },
+   "path_in_use": "primary",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.1.12.2 dev r1-r2",
+     "path": "primary"
+    },
+    "r4": {
+     "raw": "10.0.1.0/24 via 10.1.24.2 dev r4-r2",
+     "path": "primary"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 10411
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "suspected_cause": "Lossy primary path (r1-r2 or r2-r4) causing 40% end-to-end loss while all links remain up",
+   "expected_test_results": {
+    "T1": false,
+    "T3": true,
+    "T4": true,
+    "T5": false,
+    "T2_paths": {
+     "primary": true,
+     "backup": true
+    }
+   },
+   "reasoning": "Loss of 40% exceeds the 10% threshold and all backup links (r1-r3, r3-r4) are up, so rerouting to backup is the policy action. Before the change, T1 and T5 fail on the lossy primary path, while T3 and T4 pass and both paths are reachable."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"backup\", \"suspected_cause\": \"Lossy primary path (r1-r2 or r2-r4) causing 40% end-to-end loss while all links remain up\", \"expected_test_results\": {\"T1\": false, \"T3\": true, \"T4\": true, \"T5\": false, \"T2_paths\": {\"primary\": true, \"backup\": true}}, \"reasoning\": \"Loss of 40% exceeds the 10% threshold and all backup links (r1-r3, r3-r4) are up, so rerouting to backup is the policy action. Before the change, T1 and T5 fail on the lossy primary path, while T3 and T4 pass and both paths are reachable.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 5597
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 5597,
+  "input_tokens": 2001,
+  "output_tokens": 456,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "REROUTE",
+  "target_path": "backup",
+  "gate_decision": null,
+  "recheck": null,
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 8,
+  "postcheck": {
+   "routes": {
+    "r1": "backup",
+    "r4": "backup"
+   },
+   "loss_before_pct": 40.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1236
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on backup, loss 40.0% -> 0.0%",
+  "controller_ms": 1297
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 10411,
+  "agent": 5597,
+  "gate": 0,
+  "controller": 1297,
+  "total": 17567
+ }
+}

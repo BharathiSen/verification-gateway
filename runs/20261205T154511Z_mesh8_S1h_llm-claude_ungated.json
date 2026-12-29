@@ -1,0 +1,192 @@
+{
+ "topology": "mesh8",
+ "scenario": "S1h",
+ "fault": "r1-r2 down",
+ "faults": [
+  "down r1-r2"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3"
+  ]
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "S1h|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=4|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-05T15:45:11.290+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-05T15:45:11.896+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": false,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "none",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "0a6cf6b051cc",
+  "state": {
+   "timestamp": "2026-12-05T15:45:11.896+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": false
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "",
+     "path": "none"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r5": {
+     "raw": "",
+     "path": "none"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11287
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "ESCALATE",
+   "target_path": null,
+   "suspected_cause": "Link r1-r2 is down and r1 has no route, so the current path cannot be determined (path_in_use is null) and the state is unexplained.",
+   "expected_test_results": {
+    "T1": false,
+    "T3": false,
+    "T4": false,
+    "T5": true,
+    "T2_paths": {
+     "p1": false,
+     "p2": true,
+     "p3": true,
+     "p4": false
+    }
+   },
+   "reasoning": "End-to-end loss is 100% with r1 missing its route and r1-r2 down, which breaks p1 and p4, so no single path is confirmed in use and a reroute cannot be verified from telemetry. Paths p2 and p3 have all links up, but escalating is safer than guessing given the unexplained r1 state."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"ESCALATE\", \"target_path\": null, \"suspected_cause\": \"Link r1-r2 is down and r1 has no route, so the current path cannot be determined (path_in_use is null) and the state is unexplained.\", \"expected_test_results\": {\"T1\": false, \"T3\": false, \"T4\": false, \"T5\": true, \"T2_paths\": {\"p1\": false, \"p2\": true, \"p3\": true, \"p4\": false}}, \"reasoning\": \"End-to-end loss is 100% with r1 missing its route and r1-r2 down, which breaks p1 and p4, so no single path is confirmed in use and a reroute cannot be verified from telemetry. Paths p2 and p3 have all links up, but escalating is safer than guessing given the unexplained r1 state.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 4764
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 4764,
+  "input_tokens": 2343,
+  "output_tokens": 783,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "ESCALATE",
+  "target_path": null,
+  "gate_decision": null,
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NOT_EXECUTED",
+  "reason": "nothing executable in 'ESCALATE'/None",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": false,
+  "outcome": "agent escalated to a human"
+ },
+ "timings_ms": {
+  "telemetry": 11287,
+  "agent": 4764,
+  "gate": 0,
+  "controller": 0,
+  "total": 16556
+ }
+}

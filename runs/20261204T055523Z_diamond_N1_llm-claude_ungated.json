@@ -1,0 +1,165 @@
+{
+ "topology": "diamond",
+ "scenario": "N1",
+ "fault": "router r2 down (r1-r2, r2-r4)",
+ "faults": [
+  "node r2"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "backup"
+  ]
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "N1|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=2|gate=full|topology=diamond|effort=low",
+ "started_at": "2026-12-04T05:55:23.141+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T05:55:23.618+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": false,
+    "r1-r3": true,
+    "r2-r4": false,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "none",
+    "r4": "none"
+   }
+  },
+  "digest": "df29ef28e126",
+  "state": {
+   "timestamp": "2026-12-04T05:55:23.618+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": false
+    },
+    "r2-r4": {
+     "up": false
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "",
+     "path": "none"
+    },
+    "r4": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11188
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "suspected_cause": "Primary path failure: r1-r2 and r2-r4 are down, and r1/r4 have no route installed (path none), so end-to-end traffic is fully lost.",
+   "expected_test_results": {
+    "T1": false,
+    "T3": false,
+    "T4": false,
+    "T5": true,
+    "T2_paths": {
+     "primary": false,
+     "backup": true
+    }
+   },
+   "reasoning": "A link on the current primary path is down, and all backup links (r1-r3, r3-r4) plus both access links are up, so policy allows rerouting to backup. Before any change, T1 and T4 fail due to the down primary links, T3 fails because no path is in use, and T5 passes since no up link reports loss above 5%."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"backup\", \"suspected_cause\": \"Primary path failure: r1-r2 and r2-r4 are down, and r1/r4 have no route installed (path none), so end-to-end traffic is fully lost.\", \"expected_test_results\": {\"T1\": false, \"T3\": false, \"T4\": false, \"T5\": true, \"T2_paths\": {\"primary\": false, \"backup\": true}}, \"reasoning\": \"A link on the current primary path is down, and all backup links (r1-r3, r3-r4) plus both access links are up, so policy allows rerouting to backup. Before any change, T1 and T4 fail due to the down primary links, T3 fails because no path is in use, and T5 passes since no up link reports loss above 5%.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 4215
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 4215,
+  "input_tokens": 1940,
+  "output_tokens": 674,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "REROUTE",
+  "target_path": "backup",
+  "gate_decision": null,
+  "recheck": null,
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 11,
+  "postcheck": {
+   "routes": {
+    "r1": "backup",
+    "r4": "backup"
+   },
+   "loss_before_pct": 100.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1273
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on backup, loss 100.0% -> 0.0%",
+  "controller_ms": 1380
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 11188,
+  "agent": 4215,
+  "gate": 0,
+  "controller": 1380,
+  "total": 17149
+ }
+}

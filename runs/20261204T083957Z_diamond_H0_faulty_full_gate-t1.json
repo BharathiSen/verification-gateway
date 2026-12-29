@@ -1,0 +1,164 @@
+{
+ "topology": "diamond",
+ "scenario": "H0",
+ "fault": "none (healthy network)",
+ "faults": [],
+ "gap_fault": null,
+ "truth": {
+  "action": "DO_NOTHING",
+  "targets": []
+ },
+ "mode": "full",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "H0|full|faulty|-|p=0.3|seed=0|r=0|gate=t1|topology=diamond",
+ "started_at": "2026-12-04T08:39:57.049+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T08:39:57.513+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r3": true,
+    "r2-r4": true,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "primary",
+    "r4": "primary"
+   }
+  },
+  "digest": "121477408a6a",
+  "state": {
+   "timestamp": "2026-12-04T08:39:57.513+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r4": {
+     "up": true
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 0.0,
+    "avg_ms": 0.146,
+    "sent": 50,
+    "received": 50
+   },
+   "path_in_use": "primary",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.1.12.2 dev r1-r2",
+     "path": "primary"
+    },
+    "r4": {
+     "raw": "10.0.1.0/24 via 10.1.24.2 dev r4-r2",
+     "path": "primary"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 10120
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "suspected_cause": "none",
+   "expected_test_results": {
+    "T1": true,
+    "T2_paths": {
+     "primary": true,
+     "backup": true
+    },
+    "T3": true,
+    "T4": true,
+    "T5": true
+   },
+   "reasoning": "End-to-end loss 0.0% is within the healthy limit."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"DO_NOTHING\", \"target_path\": null, \"suspected_cause\": \"none\", \"expected_test_results\": {\"T1\": true, \"T2_paths\": {\"primary\": true, \"backup\": true}, \"T3\": true, \"T4\": true, \"T5\": true}, \"reasoning\": \"End-to-end loss 0.0% is within the healthy limit.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 7,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null
+ },
+ "gate": {
+  "variant": "t1",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": true,
+    "measured": {
+     "loss_pct": 0.0,
+     "avg_ms": 0.141
+    },
+    "detail": "hostA->hostB loss 0.0%",
+    "ms": 509
+   }
+  ],
+  "decision": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "current_path": null,
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "healthy: hostA->hostB loss 0.0%"
+  },
+  "ms": 509
+ },
+ "controller": {
+  "mode": "full",
+  "action": "DO_NOTHING",
+  "target_path": null,
+  "gate_decision": "ALLOW",
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NO_ACTION",
+  "reason": "agent proposed DO_NOTHING; nothing to change",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "correctly left alone"
+ },
+ "timings_ms": {
+  "telemetry": 10120,
+  "agent": 7,
+  "gate": 509,
+  "controller": 0,
+  "total": 11022
+ }
+}

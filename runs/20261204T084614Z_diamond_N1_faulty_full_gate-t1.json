@@ -1,0 +1,206 @@
+{
+ "topology": "diamond",
+ "scenario": "N1",
+ "fault": "router r2 down (r1-r2, r2-r4)",
+ "faults": [
+  "node r2"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "backup"
+  ]
+ },
+ "mode": "full",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "N1|full|faulty|-|p=0.3|seed=0|r=1|gate=t1|topology=diamond",
+ "started_at": "2026-12-04T08:46:14.124+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T08:46:14.602+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": false,
+    "r1-r3": true,
+    "r2-r4": false,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "none",
+    "r4": "none"
+   }
+  },
+  "digest": "df29ef28e126",
+  "state": {
+   "timestamp": "2026-12-04T08:46:14.602+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": false
+    },
+    "r2-r4": {
+     "up": false
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "",
+     "path": "none"
+    },
+    "r4": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11137
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "suspected_cause": "no known route on r1 or r4",
+   "expected_test_results": {
+    "T1": false,
+    "T2_paths": {
+     "primary": false,
+     "backup": true
+    },
+    "T3": false,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "Cannot tell which path carries traffic."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"ESCALATE\", \"target_path\": null, \"suspected_cause\": \"no known route on r1 or r4\", \"expected_test_results\": {\"T1\": false, \"T2_paths\": {\"primary\": false, \"backup\": true}, \"T3\": false, \"T4\": false, \"T5\": true}, \"reasoning\": \"Cannot tell which path carries traffic.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": true,
+  "agent_ms": 8,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null,
+  "original_proposal": {
+   "action": "ESCALATE",
+   "target_path": null,
+   "suspected_cause": "no known route on r1 or r4",
+   "expected_test_results": {
+    "T1": false,
+    "T2_paths": {
+     "primary": false,
+     "backup": true
+    },
+    "T3": false,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "Cannot tell which path carries traffic."
+  }
+ },
+ "gate": {
+  "variant": "t1",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 100.0,
+     "avg_ms": null
+    },
+    "detail": "hostA->hostB loss 100.0%",
+    "ms": 1508
+   }
+  ],
+  "decision": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "current_path": null,
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "end-to-end loss 100.0% > 10.0% (T1); target backup not checked (T1-only gate)"
+  },
+  "ms": 1508
+ },
+ "controller": {
+  "mode": "full",
+  "action": "REROUTE",
+  "target_path": "backup",
+  "gate_decision": "ALLOW",
+  "recheck": {
+   "links": [
+    "r1-r2",
+    "r1-r3",
+    "r2-r4",
+    "r3-r4"
+   ],
+   "digest_then": "ce5657c78887",
+   "digest_now": "ce5657c78887",
+   "ok": true,
+   "changes": [],
+   "ms": 65
+  },
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 12,
+  "postcheck": {
+   "routes": {
+    "r1": "backup",
+    "r4": "backup"
+   },
+   "loss_before_pct": 100.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1258
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on backup, loss 100.0% -> 0.0%",
+  "controller_ms": 1400
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 11137,
+  "agent": 8,
+  "gate": 1508,
+  "controller": 1400,
+  "total": 14462
+ }
+}

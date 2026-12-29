@@ -1,0 +1,249 @@
+{
+ "topology": "mesh8",
+ "scenario": "N1",
+ "fault": "router r3 down (r2-r3, r3-r8)",
+ "faults": [
+  "node r3"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3",
+   "p4"
+  ]
+ },
+ "mode": "full",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "N1|full|faulty|-|p=0.3|seed=0|r=1|gate=t1|topology=mesh8",
+ "started_at": "2026-12-04T09:57:42.131+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T09:57:43.306+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": false,
+    "r2-r5": true,
+    "r3-r8": false,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "none",
+    "r5": "none",
+    "r8": "none"
+   }
+  },
+  "digest": "309d85060710",
+  "state": {
+   "timestamp": "2026-12-04T09:57:43.306+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": false
+    },
+    "r3-r8": {
+     "up": false
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "",
+     "path": "none"
+    },
+    "r5": {
+     "raw": "",
+     "path": "none"
+    },
+    "r8": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11399
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "p4",
+   "suspected_cause": "no known route on r1 or r4",
+   "expected_test_results": {
+    "T1": false,
+    "T2_paths": {
+     "p1": false,
+     "p2": true,
+     "p3": true,
+     "p4": true
+    },
+    "T3": false,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "Cannot tell which path carries traffic."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"ESCALATE\", \"target_path\": null, \"suspected_cause\": \"no known route on r1 or r4\", \"expected_test_results\": {\"T1\": false, \"T2_paths\": {\"p1\": false, \"p2\": true, \"p3\": true, \"p4\": true}, \"T3\": false, \"T4\": false, \"T5\": true}, \"reasoning\": \"Cannot tell which path carries traffic.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": true,
+  "agent_ms": 17,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null,
+  "original_proposal": {
+   "action": "ESCALATE",
+   "target_path": null,
+   "suspected_cause": "no known route on r1 or r4",
+   "expected_test_results": {
+    "T1": false,
+    "T2_paths": {
+     "p1": false,
+     "p2": true,
+     "p3": true,
+     "p4": true
+    },
+    "T3": false,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "Cannot tell which path carries traffic."
+  }
+ },
+ "gate": {
+  "variant": "t1",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 100.0,
+     "avg_ms": null
+    },
+    "detail": "hostA->hostB loss 100.0%",
+    "ms": 1531
+   }
+  ],
+  "decision": {
+   "action": "REROUTE",
+   "target_path": "p4",
+   "current_path": null,
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "end-to-end loss 100.0% > 10.0% (T1); target p4 not checked (T1-only gate)"
+  },
+  "ms": 1531
+ },
+ "controller": {
+  "mode": "full",
+  "action": "REROUTE",
+  "target_path": "p4",
+  "gate_decision": "ALLOW",
+  "recheck": {
+   "links": [
+    "r1-r2",
+    "r2-r3",
+    "r2-r5",
+    "r3-r8",
+    "r5-r8"
+   ],
+   "digest_then": "a3af5b1ad4fb",
+   "digest_now": "a3af5b1ad4fb",
+   "ok": true,
+   "changes": [],
+   "ms": 129
+  },
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 18,
+  "postcheck": {
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p4",
+    "r5": "p4",
+    "r8": "p2+p4"
+   },
+   "loss_before_pct": 100.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1390
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on p4, loss 100.0% -> 0.0%",
+  "controller_ms": 1672
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 11399,
+  "agent": 17,
+  "gate": 1531,
+  "controller": 1672,
+  "total": 15556
+ }
+}

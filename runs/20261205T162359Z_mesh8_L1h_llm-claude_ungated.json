@@ -1,0 +1,206 @@
+{
+ "topology": "mesh8",
+ "scenario": "L1h",
+ "fault": "r2-r3 20% loss each way",
+ "faults": [
+  "loss r2-r3 20"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3",
+   "p4"
+  ]
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "L1h|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=9|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-05T16:23:59.376+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-05T16:24:00.179+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "f3fa9e1232d1",
+  "state": {
+   "timestamp": "2026-12-05T16:24:00.179+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 42.0,
+    "avg_ms": 0.238,
+    "sent": 50,
+    "received": 29
+   },
+   "path_in_use": "p1",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {
+    "r5": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "collect_ms": 10499
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "p3",
+   "suspected_cause": "Lossy link on current path p1 (end-to-end loss 42% with all links up); p3 shares no transit routers with p1 except r1 and r8",
+   "expected_test_results": {
+    "T1": false,
+    "T3": true,
+    "T4": true,
+    "T5": false,
+    "T2_paths": {
+     "p1": true,
+     "p2": true,
+     "p3": true,
+     "p4": true
+    }
+   },
+   "reasoning": "Loss of 42% exceeds the 10% threshold and all links on p1 are up, so rerouting is permitted; p3 is chosen as an alternative whose links are all up, though its loss must be confirmed by the gate."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\":\"REROUTE\",\"target_path\":\"p3\",\"suspected_cause\":\"Lossy link on current path p1 (end-to-end loss 42% with all links up); p3 shares no transit routers with p1 except r1 and r8\",\"expected_test_results\":{\"T1\":false,\"T3\":true,\"T4\":true,\"T5\":false,\"T2_paths\":{\"p1\":true,\"p2\":true,\"p3\":true,\"p4\":true}},\"reasoning\":\"Loss of 42% exceeds the 10% threshold and all links on p1 are up, so rerouting is permitted; p3 is chosen as an alternative whose links are all up, though its loss must be confirmed by the gate.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 5074
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 5074,
+  "input_tokens": 2381,
+  "output_tokens": 773,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "REROUTE",
+  "target_path": "p3",
+  "gate_decision": null,
+  "recheck": null,
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 10,
+  "postcheck": {
+   "routes": {
+    "r1": "p3",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p3"
+   },
+   "loss_before_pct": 42.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1312
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on p3, loss 42.0% -> 0.0%",
+  "controller_ms": 1456
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 10499,
+  "agent": 5074,
+  "gate": 0,
+  "controller": 1456,
+  "total": 17700
+ }
+}

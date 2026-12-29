@@ -200,7 +200,9 @@ snapshot, the full agent record (raw answer, requested and API-reported model, i
 output tokens (output includes thinking), stop reason, thinking effort, every
 attempt, fallback, injected error), every gate measurement and the decision, the
 controller result (re-check, post-check, rollback), the verdict and the timings.
-`runs/` is gitignored.
+New files in `runs/` are gitignored. The only tracked logs are the ones behind the paper:
+`heldout.csv` (1,260 runs), `baselines_v3.csv` (630) and `batch_v3.csv` (270, plus 11 failed
+tries kept as error rows), with one JSON log per completed run (2,160).
 
 ### Live checks
 
@@ -373,6 +375,9 @@ no Mininet and no API key are needed for this step (stdlib Python only).
 ```
 python3 figures.py --heldout runs/heldout.csv --baselines runs/baselines_v3.csv --dev-llm runs/batch_v3.csv --earlier runs/batch_v2.csv --logs runs --png
 ```
+
+`batch_v2.csv` (an older prompt, not used in the paper) is not in the repository: leave out
+`--earlier runs/batch_v2.csv` if you do not have it.
 
 Writes to `docs/figures/` (the default `--out`):
 

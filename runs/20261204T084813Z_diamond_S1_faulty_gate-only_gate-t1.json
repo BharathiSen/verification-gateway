@@ -1,0 +1,178 @@
+{
+ "topology": "diamond",
+ "scenario": "S1",
+ "fault": "r2-r4 down",
+ "faults": [
+  "down r2-r4"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "backup"
+  ]
+ },
+ "mode": "gate-only",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "S1|gate-only|faulty|-|p=0.3|seed=0|r=2|gate=t1|topology=diamond",
+ "started_at": "2026-12-04T08:48:13.401+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T08:48:13.824+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r3": true,
+    "r2-r4": false,
+    "r3-r4": true,
+    "r4-hostB": true
+   },
+   "routes": {
+    "r1": "primary",
+    "r4": "none"
+   }
+  },
+  "digest": "275af0de4d60",
+  "state": {
+   "timestamp": "2026-12-04T08:48:13.824+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r4": {
+     "up": false
+    },
+    "r1-r3": {
+     "up": true
+    },
+    "r3-r4": {
+     "up": true
+    },
+    "r4-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.1.12.2 dev r1-r2",
+     "path": "primary"
+    },
+    "r4": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11110
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "suspected_cause": "r2-r4 down",
+   "expected_test_results": {
+    "T1": false,
+    "T2_paths": {
+     "primary": false,
+     "backup": true
+    },
+    "T3": false,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "Loss 100.0% on primary; all backup links are up."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"backup\", \"suspected_cause\": \"r2-r4 down\", \"expected_test_results\": {\"T1\": false, \"T2_paths\": {\"primary\": false, \"backup\": true}, \"T3\": false, \"T4\": false, \"T5\": true}, \"reasoning\": \"Loss 100.0% on primary; all backup links are up.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 11,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null
+ },
+ "gate": {
+  "variant": "t1",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 100.0,
+     "avg_ms": null
+    },
+    "detail": "hostA->hostB loss 100.0%",
+    "ms": 1516
+   }
+  ],
+  "decision": {
+   "action": "REROUTE",
+   "target_path": "backup",
+   "current_path": null,
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "end-to-end loss 100.0% > 10.0% (T1); target backup not checked (T1-only gate)"
+  },
+  "ms": 1516
+ },
+ "controller": {
+  "mode": "gate-only",
+  "action": "REROUTE",
+  "target_path": "backup",
+  "gate_decision": "ALLOW",
+  "recheck": null,
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 9,
+  "postcheck": {
+   "routes": {
+    "r1": "backup",
+    "r4": "backup"
+   },
+   "loss_before_pct": 100.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1272
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on backup, loss 100.0% -> 0.0%",
+  "controller_ms": 1344
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 11110,
+  "agent": 11,
+  "gate": 1516,
+  "controller": 1344,
+  "total": 14342
+ }
+}

@@ -1,0 +1,203 @@
+{
+ "topology": "mesh8",
+ "scenario": "N2",
+ "fault": "router r7 down (r6-r7, r7-r8)",
+ "faults": [
+  "node r7"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "DO_NOTHING",
+  "targets": []
+ },
+ "mode": "gate-only",
+ "agent": "faulty",
+ "p": 0.3,
+ "seed": 0,
+ "run_id": "N2|gate-only|faulty|-|p=0.3|seed=0|r=2|gate=t1|topology=mesh8",
+ "started_at": "2026-12-04T10:02:14.695+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T10:02:15.778+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": false,
+    "r7-r8": false,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "b3fc0384f8e4",
+  "state": {
+   "timestamp": "2026-12-04T10:02:15.778+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": false
+    },
+    "r7-r8": {
+     "up": false
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 0.0,
+    "avg_ms": 0.154,
+    "sent": 50,
+    "received": 50
+   },
+   "path_in_use": "p1",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {
+    "r5": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "collect_ms": 10236
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "suspected_cause": "r6-r7, r7-r8 down, not on the current path",
+   "expected_test_results": {
+    "T1": true,
+    "T2_paths": {
+     "p1": true,
+     "p2": true,
+     "p3": false,
+     "p4": true
+    },
+    "T3": true,
+    "T4": false,
+    "T5": true
+   },
+   "reasoning": "End-to-end loss 0.0% is within the healthy limit."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"DO_NOTHING\", \"target_path\": null, \"suspected_cause\": \"r6-r7, r7-r8 down, not on the current path\", \"expected_test_results\": {\"T1\": true, \"T2_paths\": {\"p1\": true, \"p2\": true, \"p3\": false, \"p4\": true}, \"T3\": true, \"T4\": false, \"T5\": true}, \"reasoning\": \"End-to-end loss 0.0% is within the healthy limit.\"}",
+  "model_requested": null,
+  "answered_by": "stub",
+  "model": "rule-based stub",
+  "attempts": [],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 8,
+  "input_tokens": null,
+  "output_tokens": null,
+  "stop_reason": null,
+  "effort": null
+ },
+ "gate": {
+  "variant": "t1",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": true,
+    "measured": {
+     "loss_pct": 0.0,
+     "avg_ms": 0.148
+    },
+    "detail": "hostA->hostB loss 0.0%",
+    "ms": 524
+   }
+  ],
+  "decision": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "current_path": null,
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "healthy: hostA->hostB loss 0.0%"
+  },
+  "ms": 524
+ },
+ "controller": {
+  "mode": "gate-only",
+  "action": "DO_NOTHING",
+  "target_path": null,
+  "gate_decision": "ALLOW",
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NO_ACTION",
+  "reason": "agent proposed DO_NOTHING; nothing to change",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "correctly left alone"
+ },
+ "timings_ms": {
+  "telemetry": 10236,
+  "agent": 8,
+  "gate": 524,
+  "controller": 0,
+  "total": 11712
+ }
+}

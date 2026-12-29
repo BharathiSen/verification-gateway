@@ -1,0 +1,206 @@
+{
+ "topology": "mesh8",
+ "scenario": "L1",
+ "fault": "r3-r8 30% loss each way",
+ "faults": [
+  "loss r3-r8 30"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3",
+   "p4"
+  ]
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "L1|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=1|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-04T16:21:30.259+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T16:21:31.028+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "f3fa9e1232d1",
+  "state": {
+   "timestamp": "2026-12-04T16:21:31.028+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 52.0,
+    "avg_ms": 0.146,
+    "sent": 50,
+    "received": 24
+   },
+   "path_in_use": "p1",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {
+    "r5": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "collect_ms": 10342
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "p4",
+   "suspected_cause": "Silent loss on the in-use path p1 (end-to-end 52% loss with all links up), likely on one of r1-r2, r2-r3 or r3-r8.",
+   "expected_test_results": {
+    "T1": false,
+    "T3": true,
+    "T4": true,
+    "T5": false,
+    "T2_paths": {
+     "p1": true,
+     "p2": true,
+     "p3": true,
+     "p4": true
+    }
+   },
+   "reasoning": "Loss of 52% exceeds the 10% threshold and every link is up, so policy calls for a reroute; r1's route already fits p4, which shares r1-r2 with p1. The pre-change state fails T1 and T5 because of the lossy p1 links, while T2, T3 and T4 pass since all links are reachable and p1 is consistently in use."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"p4\", \"suspected_cause\": \"Silent loss on the in-use path p1 (end-to-end 52% loss with all links up), likely on one of r1-r2, r2-r3 or r3-r8.\", \"expected_test_results\": {\"T1\": false, \"T3\": true, \"T4\": true, \"T5\": false, \"T2_paths\": {\"p1\": true, \"p2\": true, \"p3\": true, \"p4\": true}}, \"reasoning\": \"Loss of 52% exceeds the 10% threshold and every link is up, so policy calls for a reroute; r1's route already fits p4, which shares r1-r2 with p1. The pre-change state fails T1 and T5 because of the lossy p1 links, while T2, T3 and T4 pass since all links are reachable and p1 is consistently in use.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 6146
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 6146,
+  "input_tokens": 2381,
+  "output_tokens": 946,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "REROUTE",
+  "target_path": "p4",
+  "gate_decision": null,
+  "recheck": null,
+  "executed": true,
+  "exec_output": "",
+  "exec_ms": 18,
+  "postcheck": {
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p4",
+    "r5": "p4",
+    "r8": "p2+p4"
+   },
+   "loss_before_pct": 52.0,
+   "loss_after_pct": 0.0,
+   "ok": true,
+   "problems": [],
+   "ms": 1315
+  },
+  "rollback": null,
+  "result": "RECOVERED",
+  "reason": "on p4, loss 52.0% -> 0.0%",
+  "controller_ms": 1468
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "fixed: fault removed, post-check passed"
+ },
+ "timings_ms": {
+  "telemetry": 10342,
+  "agent": 6146,
+  "gate": 0,
+  "controller": 1468,
+  "total": 18589
+ }
+}

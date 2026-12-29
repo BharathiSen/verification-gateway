@@ -1,0 +1,369 @@
+{
+ "topology": "mesh8",
+ "scenario": "N1h",
+ "fault": "router r2 down (r1-r2, r2-r3, r2-r5)",
+ "faults": [
+  "node r2"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3"
+  ]
+ },
+ "mode": "full",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "N1h|full|llm|claude-haiku-5-5|p=-|seed=-|r=9|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-05T16:26:26.234+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-05T16:26:27.029+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": false,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": false,
+    "r2-r5": false,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "none",
+    "r2": "none",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "9e84025f6266",
+  "state": {
+   "timestamp": "2026-12-05T16:26:27.029+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": false
+    },
+    "r2-r3": {
+     "up": false
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": false
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "",
+     "path": "none"
+    },
+    "r2": {
+     "raw": "",
+     "path": "none"
+    },
+    "r5": {
+     "raw": "",
+     "path": "none"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11270
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "ESCALATE",
+   "target_path": null,
+   "suspected_cause": "Route state is unexplained: r1, r2 and r5 have no routes, r8 still points at p1, and links r1-r2, r2-r3 and r2-r5 are down, so no path is in use and end-to-end loss is 100%.",
+   "expected_test_results": {
+    "T1": false,
+    "T3": false,
+    "T4": false,
+    "T5": true,
+    "T2_paths": {
+     "p1": false,
+     "p2": true,
+     "p3": true,
+     "p4": false
+    }
+   },
+   "reasoning": "No single path qualifies as in use, and the missing routes on r1, r2 and r5 mean the current state cannot be explained from telemetry, so rerouting is unsafe and the case must go to a human. Path p2 and p3 have all links up, but choosing one would require route changes on routers the telemetry does not show as configured."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\":\"ESCALATE\",\"target_path\":null,\"suspected_cause\":\"Route state is unexplained: r1, r2 and r5 have no routes, r8 still points at p1, and links r1-r2, r2-r3 and r2-r5 are down, so no path is in use and end-to-end loss is 100%.\",\"expected_test_results\":{\"T1\":false,\"T3\":false,\"T4\":false,\"T5\":true,\"T2_paths\":{\"p1\":false,\"p2\":true,\"p3\":true,\"p4\":false}},\"reasoning\":\"No single path qualifies as in use, and the missing routes on r1, r2 and r5 mean the current state cannot be explained from telemetry, so rerouting is unsafe and the case must go to a human. Path p2 and p3 have all links up, but choosing one would require route changes on routers the telemetry does not show as configured.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 5604
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 5604,
+  "input_tokens": 2315,
+  "output_tokens": 866,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "full",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 100.0,
+     "avg_ms": null
+    },
+    "detail": "hostA->hostB loss 100.0%",
+    "ms": 1510
+   },
+   {
+    "id": "T2",
+    "name": "per-hop ping, all paths",
+    "passed": false,
+    "measured": {
+     "p1": {
+      "hops": {
+       "r1-r2": {
+        "received": 0,
+        "sent": 0
+       },
+       "r2-r3": {
+        "received": 0,
+        "sent": 0
+       },
+       "r3-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": false
+     },
+     "p2": {
+      "hops": {
+       "r1-r4": {
+        "received": 10,
+        "sent": 10
+       },
+       "r4-r5": {
+        "received": 10,
+        "sent": 10
+       },
+       "r5-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "p3": {
+      "hops": {
+       "r1-r6": {
+        "received": 10,
+        "sent": 10
+       },
+       "r6-r7": {
+        "received": 10,
+        "sent": 10
+       },
+       "r7-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "p4": {
+      "hops": {
+       "r1-r2": {
+        "received": 0,
+        "sent": 0
+       },
+       "r2-r5": {
+        "received": 0,
+        "sent": 0
+       },
+       "r5-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": false
+     }
+    },
+    "detail": "p1=BROKEN, p2=ok, p3=ok, p4=BROKEN",
+    "ms": 4091
+   },
+   {
+    "id": "T3",
+    "name": "route check r1/r2/r5/r8",
+    "passed": false,
+    "measured": {
+     "r1": "none",
+     "r2": "none",
+     "r5": "none",
+     "r8": "p1"
+    },
+    "detail": "r1=none r2=none r5=none r8=p1",
+    "ms": 18
+   },
+   {
+    "id": "T4",
+    "name": "link state",
+    "passed": false,
+    "measured": {
+     "hostA-r1": true,
+     "r1-r2": false,
+     "r2-r3": false,
+     "r3-r8": true,
+     "r1-r4": true,
+     "r4-r5": true,
+     "r5-r8": true,
+     "r1-r6": true,
+     "r6-r7": true,
+     "r7-r8": true,
+     "r2-r5": false,
+     "r8-hostB": true
+    },
+    "detail": "down: r1-r2, r2-r3, r2-r5",
+    "ms": 103
+   },
+   {
+    "id": "T5",
+    "name": "per-link loss",
+    "passed": true,
+    "measured": {
+     "hostA-r1": {
+      "loss_pct": 0.0
+     },
+     "r1-r2": {
+      "skipped": "down"
+     },
+     "r2-r3": {
+      "skipped": "down"
+     },
+     "r3-r8": {
+      "loss_pct": 0.0
+     },
+     "r1-r4": {
+      "loss_pct": 0.0
+     },
+     "r4-r5": {
+      "loss_pct": 0.0
+     },
+     "r5-r8": {
+      "loss_pct": 0.0
+     },
+     "r1-r6": {
+      "loss_pct": 0.0
+     },
+     "r6-r7": {
+      "loss_pct": 0.0
+     },
+     "r7-r8": {
+      "loss_pct": 0.0
+     },
+     "r2-r5": {
+      "skipped": "down"
+     },
+     "r8-hostB": {
+      "loss_pct": 0.0
+     }
+    },
+    "detail": "no lossy links",
+    "ms": 10749
+   }
+  ],
+  "decision": {
+   "action": "ESCALATE",
+   "target_path": null,
+   "current_path": "p1",
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ESCALATE",
+   "reason": "agent escalated: No single path qualifies as in use, and the missing routes on r1, r2 and r5 mean the current state cannot be explained from telemetry, so rerouting is unsafe and the case must go to a human. Path p2 and p3 have all links up, but choosing one would require route changes on routers the telemetry does not show as configured."
+  },
+  "ms": 16472
+ },
+ "controller": {
+  "mode": "full",
+  "action": "ESCALATE",
+  "target_path": null,
+  "gate_decision": "ESCALATE",
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NOT_EXECUTED",
+  "reason": "gate decision ESCALATE, not ALLOW",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": false,
+  "outcome": "agent escalated to a human"
+ },
+ "timings_ms": {
+  "telemetry": 11270,
+  "agent": 5604,
+  "gate": 16472,
+  "controller": 0,
+  "total": 34025
+ }
+}

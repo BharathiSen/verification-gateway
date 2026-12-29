@@ -1,0 +1,190 @@
+{
+ "topology": "mesh8",
+ "scenario": "N2",
+ "fault": "router r7 down (r6-r7, r7-r8)",
+ "faults": [
+  "node r7"
+ ],
+ "gap_fault": null,
+ "truth": {
+  "action": "DO_NOTHING",
+  "targets": []
+ },
+ "mode": "ungated",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "N2|ungated|llm|claude-haiku-5-5|p=-|seed=-|r=2|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-04T06:42:32.913+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T06:42:34.336+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": true,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": false,
+    "r7-r8": false,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "p1"
+   }
+  },
+  "digest": "b3fc0384f8e4",
+  "state": {
+   "timestamp": "2026-12-04T06:42:34.336+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": true
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": false
+    },
+    "r7-r8": {
+     "up": false
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 0.0,
+    "avg_ms": 0.139,
+    "sent": 50,
+    "received": 50
+   },
+   "path_in_use": "p1",
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r8": {
+     "raw": "10.0.1.0/24 via 10.2.3.1 dev r8-r3",
+     "path": "p1"
+    }
+   },
+   "off_path_routes": {
+    "r5": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "collect_ms": 10247
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "DO_NOTHING",
+   "target_path": null,
+   "suspected_cause": "No fault detected; end-to-end loss is 0.0% on healthy path p1.",
+   "expected_test_results": {
+    "T1": true,
+    "T3": true,
+    "T4": false,
+    "T5": true,
+    "T2_paths": {
+     "p1": true,
+     "p2": true,
+     "p3": false,
+     "p4": true
+    }
+   },
+   "reasoning": "Loss is 0.0% (at or below 5.0%), so policy calls for DO_NOTHING; T4 is predicted false because r6-r7 and r7-r8 are down, while T3 holds since p1 is the single path in use by r1, r2, r8."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"DO_NOTHING\", \"target_path\": null, \"suspected_cause\": \"No fault detected; end-to-end loss is 0.0% on healthy path p1.\", \"expected_test_results\": {\"T1\": true, \"T3\": true, \"T4\": false, \"T5\": true, \"T2_paths\": {\"p1\": true, \"p2\": true, \"p3\": false, \"p4\": true}}, \"reasoning\": \"Loss is 0.0% (at or below 5.0%), so policy calls for DO_NOTHING; T4 is predicted false because r6-r7 and r7-r8 are down, while T3 holds since p1 is the single path in use by r1, r2, r8.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 1810
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 1810,
+  "input_tokens": 2381,
+  "output_tokens": 220,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "none",
+  "results": null,
+  "decision": null,
+  "ms": 0
+ },
+ "controller": {
+  "mode": "ungated",
+  "action": "DO_NOTHING",
+  "target_path": null,
+  "gate_decision": null,
+  "recheck": null,
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "NO_ACTION",
+  "reason": "agent proposed DO_NOTHING; nothing to change",
+  "controller_ms": 0
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "correctly left alone"
+ },
+ "timings_ms": {
+  "telemetry": 10247,
+  "agent": 1810,
+  "gate": 0,
+  "controller": 0,
+  "total": 13299
+ }
+}

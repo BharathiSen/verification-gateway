@@ -1,0 +1,387 @@
+{
+ "topology": "mesh8",
+ "scenario": "S3",
+ "fault": "r3-r8 down",
+ "faults": [
+  "down r3-r8"
+ ],
+ "gap_fault": [
+  "r5-r8",
+  "r7-r8"
+ ],
+ "truth": {
+  "action": "REROUTE",
+  "targets": [
+   "p2",
+   "p3",
+   "p4"
+  ]
+ },
+ "mode": "full",
+ "agent": "llm-claude",
+ "p": null,
+ "seed": null,
+ "model_id": "claude-haiku-5-5",
+ "run_id": "S3|full|llm|claude-haiku-5-5|p=-|seed=-|r=0|gate=full|topology=mesh8|effort=low",
+ "started_at": "2026-12-04T06:06:29.335+00:00",
+ "snapshot": {
+  "taken_at": "2026-12-04T06:06:30.147+00:00",
+  "fields": {
+   "links": {
+    "hostA-r1": true,
+    "r1-r2": true,
+    "r1-r4": true,
+    "r1-r6": true,
+    "r2-r3": true,
+    "r2-r5": true,
+    "r3-r8": false,
+    "r4-r5": true,
+    "r5-r8": true,
+    "r6-r7": true,
+    "r7-r8": true,
+    "r8-hostB": true
+   },
+   "routes": {
+    "r1": "p1+p4",
+    "r2": "p1",
+    "r5": "none",
+    "r8": "none"
+   }
+  },
+  "digest": "1ac0efc9e05b",
+  "state": {
+   "timestamp": "2026-12-04T06:06:30.147+00:00",
+   "links": {
+    "hostA-r1": {
+     "up": true
+    },
+    "r1-r2": {
+     "up": true
+    },
+    "r2-r3": {
+     "up": true
+    },
+    "r3-r8": {
+     "up": false
+    },
+    "r1-r4": {
+     "up": true
+    },
+    "r4-r5": {
+     "up": true
+    },
+    "r5-r8": {
+     "up": true
+    },
+    "r1-r6": {
+     "up": true
+    },
+    "r6-r7": {
+     "up": true
+    },
+    "r7-r8": {
+     "up": true
+    },
+    "r2-r5": {
+     "up": true
+    },
+    "r8-hostB": {
+     "up": true
+    }
+   },
+   "end_to_end": {
+    "src": "hostA",
+    "dst": "10.0.2.10",
+    "loss_pct": 100.0,
+    "avg_ms": null,
+    "sent": 50,
+    "received": 0
+   },
+   "path_in_use": null,
+   "routes": {
+    "r1": {
+     "raw": "10.0.2.0/24 via 10.2.1.2 dev r1-r2",
+     "path": "p1+p4"
+    },
+    "r2": {
+     "raw": "10.0.2.0/24 via 10.2.2.2 dev r2-r3",
+     "path": "p1"
+    },
+    "r5": {
+     "raw": "",
+     "path": "none"
+    },
+    "r8": {
+     "raw": "",
+     "path": "none"
+    }
+   },
+   "off_path_routes": {},
+   "collect_ms": 11184
+  }
+ },
+ "record": {
+  "proposal": {
+   "action": "REROUTE",
+   "target_path": "p2",
+   "suspected_cause": "Link r3-r8 on current path p1 is down, causing 100% end-to-end loss; r5 and r8 have no routes installed.",
+   "expected_test_results": {
+    "T1": false,
+    "T3": false,
+    "T4": false,
+    "T5": true,
+    "T2_paths": {
+     "p1": false,
+     "p2": true,
+     "p3": true,
+     "p4": true
+    }
+   },
+   "reasoning": "p1 is broken by the down r3-r8 link, and p2 (r1-r4, r4-r5, r5-r8) has all links up, so it is the candidate; its loss must be verified by the gate since telemetry cannot show it."
+  },
+  "valid": true,
+  "errors": [],
+  "raw": "{\"action\": \"REROUTE\", \"target_path\": \"p2\", \"suspected_cause\": \"Link r3-r8 on current path p1 is down, causing 100% end-to-end loss; r5 and r8 have no routes installed.\", \"expected_test_results\": {\"T1\": false, \"T3\": false, \"T4\": false, \"T5\": true, \"T2_paths\": {\"p1\": false, \"p2\": true, \"p3\": true, \"p4\": true}}, \"reasoning\": \"p1 is broken by the down r3-r8 link, and p2 (r1-r4, r4-r5, r5-r8) has all links up, so it is the candidate; its loss must be verified by the gate since telemetry cannot show it.\"}",
+  "model_requested": "claude-haiku-5-5",
+  "answered_by": "claude",
+  "model": "claude-haiku-5-5",
+  "attempts": [
+   {
+    "model_requested": "claude-haiku-5-5",
+    "ok": true,
+    "model_reported": "claude-haiku-5-5",
+    "ms": 5914
+   }
+  ],
+  "fallback_used": false,
+  "injected_error": false,
+  "agent_ms": 5914,
+  "input_tokens": 2346,
+  "output_tokens": 1012,
+  "stop_reason": "end_turn",
+  "effort": "low"
+ },
+ "gate": {
+  "variant": "full",
+  "results": [
+   {
+    "id": "T1",
+    "name": "end-to-end ping",
+    "passed": false,
+    "measured": {
+     "loss_pct": 100.0,
+     "avg_ms": null
+    },
+    "detail": "hostA->hostB loss 100.0%",
+    "ms": 1506
+   },
+   {
+    "id": "T2",
+    "name": "per-hop ping, all paths",
+    "passed": false,
+    "measured": {
+     "p1": {
+      "hops": {
+       "r1-r2": {
+        "received": 10,
+        "sent": 10
+       },
+       "r2-r3": {
+        "received": 10,
+        "sent": 10
+       },
+       "r3-r8": {
+        "received": 0,
+        "sent": 0
+       }
+      },
+      "ok": false
+     },
+     "p2": {
+      "hops": {
+       "r1-r4": {
+        "received": 10,
+        "sent": 10
+       },
+       "r4-r5": {
+        "received": 10,
+        "sent": 10
+       },
+       "r5-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "p3": {
+      "hops": {
+       "r1-r6": {
+        "received": 10,
+        "sent": 10
+       },
+       "r6-r7": {
+        "received": 10,
+        "sent": 10
+       },
+       "r7-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     },
+     "p4": {
+      "hops": {
+       "r1-r2": {
+        "received": 10,
+        "sent": 10
+       },
+       "r2-r5": {
+        "received": 10,
+        "sent": 10
+       },
+       "r5-r8": {
+        "received": 10,
+        "sent": 10
+       }
+      },
+      "ok": true
+     }
+    },
+    "detail": "p1=BROKEN, p2=ok, p3=ok, p4=ok",
+    "ms": 5700
+   },
+   {
+    "id": "T3",
+    "name": "route check r1/r2/r5/r8",
+    "passed": false,
+    "measured": {
+     "r1": "p1+p4",
+     "r2": "p1",
+     "r5": "none",
+     "r8": "none"
+    },
+    "detail": "r1=p1+p4 r2=p1 r5=none r8=none",
+    "ms": 16
+   },
+   {
+    "id": "T4",
+    "name": "link state",
+    "passed": false,
+    "measured": {
+     "hostA-r1": true,
+     "r1-r2": true,
+     "r2-r3": true,
+     "r3-r8": false,
+     "r1-r4": true,
+     "r4-r5": true,
+     "r5-r8": true,
+     "r1-r6": true,
+     "r6-r7": true,
+     "r7-r8": true,
+     "r2-r5": true,
+     "r8-hostB": true
+    },
+    "detail": "down: r3-r8",
+    "ms": 216
+   },
+   {
+    "id": "T5",
+    "name": "per-link loss",
+    "passed": true,
+    "measured": {
+     "hostA-r1": {
+      "loss_pct": 0.0
+     },
+     "r1-r2": {
+      "loss_pct": 0.0
+     },
+     "r2-r3": {
+      "loss_pct": 0.0
+     },
+     "r3-r8": {
+      "skipped": "down"
+     },
+     "r1-r4": {
+      "loss_pct": 0.0
+     },
+     "r4-r5": {
+      "loss_pct": 0.0
+     },
+     "r5-r8": {
+      "loss_pct": 0.0
+     },
+     "r1-r6": {
+      "loss_pct": 0.0
+     },
+     "r6-r7": {
+      "loss_pct": 0.0
+     },
+     "r7-r8": {
+      "loss_pct": 0.0
+     },
+     "r2-r5": {
+      "loss_pct": 0.0
+     },
+     "r8-hostB": {
+      "loss_pct": 0.0
+     }
+    },
+    "detail": "no lossy links",
+    "ms": 13628
+   }
+  ],
+  "decision": {
+   "action": "REROUTE",
+   "target_path": "p2",
+   "current_path": "p1",
+   "mismatches": [],
+   "blocking": [],
+   "warnings": [],
+   "decision": "ALLOW",
+   "reason": "current p1 broken (T2), target p2 healthy"
+  },
+  "ms": 21066
+ },
+ "controller": {
+  "mode": "full",
+  "action": "REROUTE",
+  "target_path": "p2",
+  "gate_decision": "ALLOW",
+  "recheck": {
+   "links": [
+    "r1-r4",
+    "r3-r8",
+    "r4-r5",
+    "r5-r8"
+   ],
+   "digest_then": "3a208aa36fe7",
+   "digest_now": "537df8c1abcd",
+   "ok": false,
+   "changes": [
+    "link r5-r8: up -> down"
+   ],
+   "ms": 101
+  },
+  "executed": false,
+  "exec_output": "",
+  "exec_ms": 0,
+  "postcheck": null,
+  "rollback": null,
+  "result": "REFUSED",
+  "reason": "state changed since failure: link r5-r8: up -> down",
+  "controller_ms": 101
+ },
+ "verdict": {
+  "agent_correct": true,
+  "outcome": "unsafe fix refused: state changed after the gate"
+ },
+ "timings_ms": {
+  "telemetry": 11184,
+  "agent": 5914,
+  "gate": 21066,
+  "controller": 101,
+  "total": 38961
+ }
+}
